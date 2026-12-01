@@ -8,6 +8,7 @@ import type {
   AppView,
   Preferences,
 } from "./lib/types";
+import { usesInternet } from "./lib/internet";
 import { emptyView } from "./lib/types";
 import { request, nativeAvailable, testMode, isAndroid } from "./lib/bridge";
 import { LocaleContext, errorText, useText } from "./lib/i18n";
@@ -222,19 +223,21 @@ function Application({
       />
       <main>
         <div className="main-scroll">
-          {isAndroid() && page === "networks" && view.saved.networks.length > 0 && (
-            <NetworkSwitcher
-              networks={view.saved.networks}
-              selected={network?.id}
-              onSelect={(id) => {
-                setSelected(id);
-                setPage("networks");
-                setError(null);
-              }}
-              onCreate={() => open("create")}
-              onJoin={() => open("join")}
-            />
-          )}
+          {isAndroid() &&
+            page === "networks" &&
+            view.saved.networks.length > 0 && (
+              <NetworkSwitcher
+                networks={view.saved.networks}
+                selected={network?.id}
+                onSelect={(id) => {
+                  setSelected(id);
+                  setPage("networks");
+                  setError(null);
+                }}
+                onCreate={() => open("create")}
+                onJoin={() => open("join")}
+              />
+            )}
           {!native && (
             <div className="runtime-notice">
               <Notice kind="info" title={t("browserTitle")}>
@@ -409,19 +412,22 @@ function Application({
           {...common}
           network={network}
           onSave={(policy, bootstrap, assistanceAccepted) =>
-            void act(
-              () =>
-                request("update_settings", {
-                  id: network.id,
-                  policy,
-                  bootstrap,
-                  assistanceAccepted,
-                }),
-              () => {
-                setDialog(null);
+            void act(async () => {
+              await request("update_settings", {
+                id: network.id,
+                policy,
+                bootstrap,
+                assistanceAccepted,
+              });
+              setDialog(null);
+              if (usesInternet(bootstrap) && !usesInternet(network.bootstrap)) {
+                setToast(t("shareUpdatedInvite"));
+                await refresh();
+                await request("connect_network", { id: network.id });
+              } else {
                 setToast(t("saved"));
-              },
-            )
+              }
+            })
           }
         />
       )}

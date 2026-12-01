@@ -21,6 +21,12 @@ export function PeerDialog({
   const [port, setPort] = useState("");
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<ProbeResult | null>(null);
+  const latency = peer?.latency_ms;
+  const measured =
+    typeof latency === "number" &&
+    Number.isFinite(latency) &&
+    latency > 0 &&
+    peer?.path !== "unreachable";
   async function check() {
     if (!peer) return;
     setChecking(true);
@@ -60,9 +66,26 @@ export function PeerDialog({
             <div>
               <dt>{t("latency")}</dt>
               <dd>
-                {peer.latency_ms === null
-                  ? t("unavailable")
-                  : `${peer.latency_ms} ms`}
+                {measured ? (
+                  <>
+                    <span>
+                      {latency.toLocaleString(undefined, {
+                        maximumFractionDigits: 2,
+                      })}{" "}
+                      ms
+                    </span>{" "}
+                    ·{" "}
+                    {t(
+                      latency < 50
+                        ? "below50"
+                        : latency <= 100
+                          ? "below100"
+                          : "above100",
+                    )}
+                  </>
+                ) : (
+                  t("unavailable")
+                )}
               </dd>
             </div>
           </dl>

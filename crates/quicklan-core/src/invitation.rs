@@ -64,6 +64,13 @@ impl Invitation {
 }
 
 pub fn validate_endpoint(input: &str, policy: Policy) -> Result<()> {
+    if let Some(id) = input.strip_prefix("iroh://") {
+        return if policy == Policy::Assisted && crate::model::valid_hex(id, 64) {
+            Ok(())
+        } else {
+            Err(Error::InvalidEndpoint)
+        };
+    }
     if input.len() > 256
         || !input.is_ascii()
         || input.contains(['\\', '%'])

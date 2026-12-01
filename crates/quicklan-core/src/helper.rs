@@ -15,6 +15,8 @@ pub enum HelperRequest {
         session_id: String,
         network: Network,
         credential: Secret,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host_key: Option<Secret>,
         nickname: String,
     },
     Stop {
@@ -38,12 +40,18 @@ impl HelperRequest {
                 network,
                 credential,
                 nickname,
+                host_key,
             } => {
                 if *protocol != 1 || !valid_hex(session_id, 32) {
                     return Err(Error::Unauthorized);
                 }
                 network.validate()?;
                 credential.validate()?;
+                if let Some(key) = host_key {
+                    if network.internet_id() != Some(&key.endpoint_id()?) {
+                        return Err(Error::Unauthorized);
+                    }
+                }
                 validate_label(nickname)?;
             }
             Self::Stop {

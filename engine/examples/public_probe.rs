@@ -1,4 +1,6 @@
 //! Explicit, bounded, unprivileged compatibility check. No adapters or system routes.
+#[path = "../src/internet.rs"]
+mod internet;
 use easytier::{
     common::{
         config::{ConfigLoader, TomlConfigLoader, process_secure_mode_cfg},
@@ -66,6 +68,13 @@ async fn main() {
     let mut endpoint = std::env::args()
         .nth(1)
         .expect("explicit operator-permitted endpoint or --local required");
+    // Explicit opt-in: this variant uses the same n0 endpoint binding and
+    // invitation address as the app. No member credentials are published.
+    let owner = (endpoint == "--iroh-public").then(iroh::SecretKey::generate);
+    if let Some(owner) = &owner {
+        endpoint = format!("iroh://{}", owner.public());
+    }
+    let mut transports = Vec::new();
     let mut relay = None;
     if endpoint == "--local" {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -116,7 +125,12 @@ relay_network_whitelist = "*"
             } else {
                 endpoint.clone()
             },
-            operator: "Explicit test target".into(),
+            operator: if owner.is_some() {
+                quicklan_core::model::INTERNET_OPERATOR
+            } else {
+                "Explicit test target"
+            }
+            .into(),
         }],
     };
     let secret = Secret::generate().unwrap();
@@ -157,6 +171,18 @@ relay_network_whitelist = "*"
             .await
             .unwrap()
             .unwrap();
+        if let Some(owner) = &owner {
+            let seed = zeroize::Zeroizing::new(owner.to_bytes());
+            transports.push(
+                internet::MeshTransport::start(
+                    (n == 1).then_some(&*seed),
+                    &owner.public().to_string(),
+                    instance.get_peer_manager(),
+                )
+                .await
+                .unwrap(),
+            );
+        }
         let (sender, receiver) = tokio::sync::mpsc::channel(8);
         instance
             .get_peer_manager()
@@ -212,6 +238,13 @@ relay_network_whitelist = "*"
             exchanged &= result.is_ok();
         }
     }
+    if let Some(owner) = &owner {
+        println!(
+            "Selected iroh path to host: {:?}",
+            transports[1].path(&format!("iroh:{}", owner.public()))
+        );
+    }
+    drop(transports);
     println!("Bidirectional encrypted application packets: {exchanged}");
     for instance in &mut instances {
         println!(

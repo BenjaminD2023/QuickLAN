@@ -95,14 +95,21 @@ async function installTestAdapter(page: Page) {
         return connection;
       }
       if (command === "preview_invitation") {
-        if (args.token !== "test-only-invitation") throw "invalid_invitation";
+        const internet = args.token === "internet-invitation";
+        if (!internet && args.token !== "test-only-invitation")
+          throw "invalid_invitation";
         pending = {
           id: crypto.randomUUID().replaceAll("-", ""),
           label: "Game night",
           subnet: "10.92.16.0/24",
-          policy: "manual",
+          policy: internet ? "assisted" : "manual",
           bootstrap: [
-            { endpoint: "tcp://192.168.1.12:11010", operator: "Friend" },
+            internet
+              ? {
+                  endpoint: "iroh://" + "ab".repeat(32),
+                  operator: "n0 public network",
+                }
+              : { endpoint: "tcp://192.168.1.12:11010", operator: "Friend" },
           ],
         };
         return { ticket: "test-only-ticket", network: pending };
@@ -164,6 +171,96 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("TEST SIMULATION — no networking")).toBeVisible();
 });
+test("internet host requires consent and no manual address", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page
+    .getByRole("button", { name: "Create a network", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(page).toHaveTitle("QuickLAN");
+  await expect(dialog.getByLabel("How will friends connect?")).toHaveValue(
+    "internet",
+  );
+  await dialog.getByLabel("Network label").fill("Across town");
+  await expect(dialog.getByLabel("Reachable endpoint")).toHaveCount(0);
+  await expect(
+    dialog.getByRole("button", { name: "Create and connect" }),
+  ).toBeDisabled();
+  await dialog.getByRole("checkbox", { name: /Allow n0/ }).check();
+  await dialog.getByRole("button", { name: "Create and connect" }).click();
+  await expect(
+    page.getByRole("button", {
+      name: /Connection policy Automatic internet connection/,
+    }),
+  ).toBeVisible();
+  const saved = await page.evaluate(
+    async () =>
+      (
+        (await window.__QUICKLAN_TEST_INVOKE!("get_state")) as {
+          saved: { networks: { bootstrap: unknown[]; policy: string }[] };
+        }
+      ).saved.networks[0],
+  );
+  expect(saved.policy).toBe("assisted");
+  expect(saved.bootstrap).toEqual([
+    { endpoint: "iroh://host", operator: "n0 public network" },
+  ]);
+  expect(errors).toEqual([]);
+});
+test("internet invitations identify n0 and require both permissions", async ({
+  page,
+}) => {
+  await page
+    .getByRole("button", { name: "Join with invitation" })
+    .first()
+    .click();
+  await page.getByLabel("Invitation token").fill("internet-invitation");
+  await page
+    .getByRole("button", { name: "Review invitation", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByText("n0 public network", { exact: true }),
+  ).toBeVisible();
+  await dialog.getByRole("checkbox", { name: /I trust/ }).check();
+  const join = dialog.getByRole("button", { name: "Join and connect" });
+  await expect(join).toBeDisabled();
+  await dialog.getByRole("checkbox", { name: /Allow n0/ }).check();
+  await expect(join).toBeEnabled();
+  await join.click();
+  await expect(page.getByRole("heading", { name: "Game night" })).toBeVisible();
+});
+test("repair a saved network without an endpoint", async ({ page }) => {
+  await page.evaluate(async () => {
+    await window.__QUICKLAN_TEST_INVOKE!("create_network", {
+      label: "Old network",
+      policy: "manual",
+      bootstrap: [],
+    });
+  });
+  await page
+    .getByRole("button", { name: "Set up connection", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  const save = dialog.getByRole("button", { name: "Save and connect" });
+  await expect(save).toBeDisabled();
+  await dialog.getByRole("checkbox", { name: /Allow n0/ }).check();
+  await save.click();
+  await expect(
+    page.getByText("Share a new invitation with your friends."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: /Connection policy Automatic internet connection/,
+    }),
+  ).toBeVisible();
+});
 test("choose a local host endpoint and preserve it in saved connection settings", async ({
   page,
 }) => {
@@ -171,6 +268,7 @@ test("choose a local host endpoint and preserve it in saved connection settings"
     .getByRole("button", { name: "Create a network", exact: true })
     .click();
   await page.getByLabel("Network label", { exact: true }).fill("Local friends");
+  await page.getByLabel("How will friends connect?").selectOption("lan");
   await page
     .getByRole("button", { name: "Host on the same Wi-Fi or LAN" })
     .click();
@@ -216,6 +314,7 @@ test("create, real error presentation, invite, settings and local forget", async
   await expect(
     page.getByRole("button", { name: "Create and connect", exact: true }),
   ).toBeDisabled();
+  await page.getByLabel("How will friends connect?").selectOption("lan");
   await page
     .getByRole("button", { name: "Host on the same Wi-Fi or LAN" })
     .click();
@@ -232,7 +331,9 @@ test("create, real error presentation, invite, settings and local forget", async
   await expect(
     page.getByText("Connection unavailable", { exact: true }),
   ).toBeVisible();
-  await page.screenshot({ path: "docs/evidence/ui-network.png" });
+  await page.screenshot({
+    path: `${process.env.QUICKLAN_UI_EVIDENCE || "/tmp/quicklan-easy-ui"}/ui-network.png`,
+  });
   await expect(
     page.getByText("No connected devices", { exact: true }),
   ).toBeVisible();
@@ -300,7 +401,9 @@ test("join is previewed and requires trust; malformed invitations remain errors"
   await expect(
     page.getByRole("heading", { name: "Game night", exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("Connection unavailable", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Connection unavailable", { exact: true }),
+  ).toBeVisible();
 });
 test("keyboard, dark mode, diagnostics and narrow layout", async ({ page }) => {
   await page.screenshot({
@@ -413,6 +516,7 @@ test("live peer details, explicit TCP probe and peer disappearance", async ({
   await page.getByRole("button", { name: /A friend's device/ }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("4.2 ms")).toBeVisible();
+  await expect(dialog.getByText(/Below 50 ms/)).toBeVisible();
   await dialog.getByLabel("TCP port").fill("25565");
   await dialog
     .getByRole("button", { name: "Check application port", exact: true })

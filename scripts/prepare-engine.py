@@ -12,6 +12,8 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -22,8 +24,18 @@ if cache.is_symlink():
     raise SystemExit('Refusing a symlink cache')
 archive = cache / 'easytier-v2.6.4.tar.gz'
 if not archive.exists():
-    with urllib.request.urlopen(spec['url'], timeout=300) as response:
-        payload = response.read(100_000_001)
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(spec['url'], timeout=180) as response:
+                payload = response.read(100_000_001)
+            break
+        except urllib.error.HTTPError as error:
+            if attempt == 2 or error.code not in (429, 500, 502, 503, 504):
+                raise
+        except (urllib.error.URLError, TimeoutError):
+            if attempt == 2:
+                raise
+        time.sleep(2 ** attempt)
     if len(payload) > 100_000_000 or hashlib.sha256(payload).hexdigest() != spec['sha256']:
         raise SystemExit('Source download digest mismatch')
     with archive.open('xb') as output:

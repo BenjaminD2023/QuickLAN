@@ -12,7 +12,7 @@ concurrency:
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       JAVA_HOME: /usr/lib/jvm/temurin-17-jdk-amd64
     steps:
@@ -24,10 +24,11 @@ jobs:
           node-version: 22.22.3
       - name: Install native prerequisites
         run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           sudo apt-get update
-          sudo apt-get install -y protobuf-compiler
+          sudo apt-get install -y protobuf-compiler libdbus-1-dev
           rustup target add aarch64-linux-android x86_64-linux-android
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
       - run: npm ci
       - run: npm run check
       - name: Build bundled Android APK

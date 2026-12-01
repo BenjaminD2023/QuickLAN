@@ -11,8 +11,8 @@ android {
         applicationId = "io.quicklan.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.2.2"
+        versionCode = 30
+        versionName = "0.3.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }

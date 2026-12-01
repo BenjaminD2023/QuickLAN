@@ -9,6 +9,7 @@ import {
   Power,
 } from "lucide-react";
 import type { AppView, Peer, SavedNetwork } from "../lib/types";
+import { usesInternet } from "../lib/internet";
 import { errorText, useText } from "../lib/i18n";
 import { Notice } from "../components/ui";
 export function Welcome({
@@ -166,11 +167,13 @@ export function NetworkView({
           <strong>{t("policy")}</strong>
           <small>
             {t(
-              network.policy === "manual"
-                ? "manualDetail"
-                : network.policy === "direct_only"
-                  ? "directOnlyDetail"
-                  : "assistedDetail",
+              usesInternet(network.bootstrap)
+                ? "internetDetails"
+                : network.policy === "manual"
+                  ? "manualDetail"
+                  : network.policy === "direct_only"
+                    ? "directOnlyDetail"
+                    : "assistedDetail",
             )}
           </small>
           <small>

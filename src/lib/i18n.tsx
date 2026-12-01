@@ -116,12 +116,10 @@ export const en = {
   endpoint: "Reachable endpoint",
   operator: "Node operator",
   endpointHelp:
-    "Optional for saving. To connect remotely, your friends need a shared reachable endpoint. Manual mode requires an IP address.",
+    "Use a TCP or UDP address your friends can reach. Only use a node with its operator’s permission. Manual mode requires an IP address.",
   operatorPlaceholder: "You or your node operator",
   assistedConsent:
     "I permit discovery assistance and relay fallback through the configured operator. They may see public IPs, timing and traffic volume.",
-  noBuiltins:
-    "No public nodes are built in. Add only a node whose operator permits your use.",
   cancel: "Cancel",
   save: "Save",
   close: "Close",
@@ -139,7 +137,7 @@ export const en = {
   trust:
     "I trust this invitation and understand peers may reach permitted listening services.",
   noEndpoints:
-    "No reachable endpoint included. Configure a shared endpoint before remote use.",
+    "This network was saved without a host. Choose how friends will connect, then send a fresh invitation.",
   inviteTitle: "Invite your friends",
   inviteHint: "Send this invitation privately using your existing messenger.",
   copyInvite: "Copy invitation",
@@ -151,7 +149,7 @@ export const en = {
   local: "This device",
   direct: "Connected directly",
   relayed: "Using a relay",
-  latency: "Measured latency",
+  latency: "Measured link round trip",
   unavailable: "Unavailable",
   peerDetail: "Device details",
   selfReported:
@@ -243,8 +241,22 @@ export const en = {
   retry: "Try again",
   createAndConnect: "Create and connect",
   joinAndConnect: "Join and connect",
-  chooseConnection:
-    "On the same Wi-Fi? Use the button below. For friends on another internet connection, add a shared node in Connection settings. This build does not yet include an automatic internet service.",
+  connectionMode: "How will friends connect?",
+  saveAndConnect: "Save and connect",
+  shareUpdatedInvite: "Share a new invitation with your friends.",
+  internetMode: "Over the internet",
+  lanMode: "On the same Wi-Fi or LAN",
+  customMode: "Custom connection",
+  internetHostHint:
+    "Keep QuickLAN connected on this device while friends join. Share an invitation after you connect.",
+  internetJoinHint:
+    "Keep the host online while joining. QuickLAN will look up the host using the invitation.",
+  internetConsent:
+    "Allow n0 to help devices find each other and relay encrypted traffic when needed. The public service can see endpoint IDs, IP addresses, timing and traffic volume. Availability and speed can vary.",
+  internetDetails: "Automatic internet connection",
+  below50: "Below 50 ms",
+  below100: "50–100 ms",
+  above100: "Above 100 ms",
   setupNeeded: "Finish connection setup",
   setupConnection: "Set up connection",
   connectionFailed: "Connection could not start",
@@ -353,11 +365,10 @@ const zh: Record<TextKey, string> = {
   endpoint: "可达节点地址",
   operator: "节点运营者",
   endpointHelp:
-    "保存时可选。远程连接需要共同的可达节点；手动模式仅接受 IP 地址。",
+    "请输入朋友可达的 TCP 或 UDP 地址，仅使用运营者允许的节点。手动模式需要 IP 地址。",
   operatorPlaceholder: "你或你的节点运营者",
   assistedConsent:
     "我允许通过已配置节点进行发现协助及中继。运营者可能看到公网 IP、时间和流量大小。",
-  noBuiltins: "没有内置公共节点。请仅添加允许你使用的节点。",
   cancel: "取消",
   save: "保存",
   close: "关闭",
@@ -371,7 +382,7 @@ const zh: Record<TextKey, string> = {
   bearer: "任何持有邀请的人都可能加入。",
   bearerHint: "请只接受可信来源的邀请。邀请不会过期，无法单独撤销某台设备。",
   trust: "我信任此邀请，并理解成员可能访问允许的监听服务。",
-  noEndpoints: "邀请未包含可达节点。远程使用前需配置共同节点。",
+  noEndpoints: "此网络未保存主机地址。选择朋友的连接方式后，请分享新邀请。",
   inviteTitle: "邀请朋友",
   inviteHint: "通过现有通讯工具私下发送邀请。",
   copyInvite: "复制邀请",
@@ -383,7 +394,7 @@ const zh: Record<TextKey, string> = {
   local: "本机",
   direct: "已直连",
   relayed: "通过中继",
-  latency: "实测延迟",
+  latency: "实测链路往返延迟",
   unavailable: "不可用",
   peerDetail: "设备详情",
   selfReported: "设备名称和数字 ID 由对方自行报告，不代表身份已验证。",
@@ -464,13 +475,24 @@ const zh: Record<TextKey, string> = {
   retry: "重试",
   createAndConnect: "创建并连接",
   joinAndConnect: "加入并连接",
-  chooseConnection:
-    "同一 Wi-Fi 的朋友可使用下方按钮。异地朋友需要在连接设置中添加共享节点。此版本尚未提供自动互联网组网服务。",
+  connectionMode: "朋友如何连接？",
+  saveAndConnect: "保存并连接",
+  shareUpdatedInvite: "请向朋友发送新的邀请。",
+  internetMode: "通过互联网",
+  lanMode: "在同一 Wi-Fi 或局域网",
+  customMode: "自定义连接",
+  internetHostHint: "朋友加入时，请让本机保持连接。连接后即可分享邀请。",
+  internetJoinHint: "加入时请保持主机在线。QuickLAN 会通过邀请查找主机。",
+  internetConsent:
+    "允许 n0 协助设备相互发现，并在需要时中继加密流量。该公共服务可看到端点 ID、IP 地址、时间及流量大小。服务可用性和速度可能变化。",
+  internetDetails: "自动互联网连接",
+  below50: "低于 50 毫秒",
+  below100: "50 至 100 毫秒",
+  above100: "高于 100 毫秒",
   setupNeeded: "完成连接设置",
   setupConnection: "设置连接",
   connectionFailed: "无法开始连接",
-  waitingForFriends:
-    "本机已就绪。请发送邀请，让朋友加入并连接。",
+  waitingForFriends: "本机已就绪。请发送邀请，让朋友加入并连接。",
   automaticSubnet: "自动 — 选择可用网段",
 };
 export const LocaleContext = createContext<"en" | "zh-CN">("en");

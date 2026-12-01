@@ -1,6 +1,6 @@
 [package]
 name = "quicklan-engine"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.96"
 license = "GPL-3.0-only"
@@ -12,12 +12,13 @@ description = "QuickLAN's separate EasyTier networking process, without manageme
 lab = []
 
 [dependencies]
+iroh = { version = "=1.5.0", default-features = false, features = ["tls-ring"] }
 easytier = { path = "../.cache/quicklan-easytier/easytier", default-features = false, features = ["tun", "aes-gcm", "quicklan"] }
 quicklan-ipc = { path = "../crates/quicklan-ipc" }
 quicklan-core = { path = "../crates/quicklan-core" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
 serde_json = "=1.0.145"
-zeroize = "=1.8.2"
+zeroize = "=1.9.2"
 network-interface = "=2.0.5"
 
 [profile.release]

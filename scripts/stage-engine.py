@@ -13,7 +13,7 @@ windows = sys.platform == 'win32'
 name = 'quicklan-engine.exe' if windows else 'quicklan-engine'
 binary = ROOT / 'engine/target/release' / name
 version = subprocess.check_output([str(binary), '--version'], text=True).strip()
-if version != 'quicklan-engine-0.2.0-easytier-2.6.4':
+if version != 'quicklan-engine-0.3.0-easytier-2.6.4':
     raise SystemExit('Unexpected engine version')
 probe = subprocess.run([str(binary), '--stdio-lab'], input=b'', capture_output=True, timeout=5)
 if probe.returncode != 2 or probe.stdout:

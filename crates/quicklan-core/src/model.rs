@@ -19,6 +19,24 @@ impl Secret {
         secret.validate()?;
         Ok(secret)
     }
+    pub fn seed(&self) -> Result<zeroize::Zeroizing<[u8; 32]>> {
+        self.validate()?;
+        let mut bytes = zeroize::Zeroizing::new([0u8; 32]);
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&self.0[2 * i..2 * i + 2], 16)
+                .map_err(|_| Error::InvalidStorage)?;
+        }
+        Ok(bytes)
+    }
+    pub fn endpoint_id(&self) -> Result<String> {
+        let key = ed25519_dalek::SigningKey::from_bytes(&*self.seed()?);
+        Ok(key
+            .verifying_key()
+            .as_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect())
+    }
     pub fn expose(&self) -> &str {
         &self.0
     }
@@ -94,7 +112,12 @@ pub struct Network {
     pub policy: Policy,
     pub bootstrap: Vec<Bootstrap>,
 }
+pub const INTERNET_HOST: &str = "iroh://host";
+pub const INTERNET_OPERATOR: &str = "n0 public network";
 impl Network {
+    pub fn internet_id(&self) -> Option<&str> {
+        self.bootstrap.first()?.endpoint.strip_prefix("iroh://")
+    }
     pub fn validate(&self) -> Result<()> {
         if !valid_hex(&self.id, 32) {
             return Err(Error::InvalidInvitation);
@@ -111,6 +134,11 @@ impl Network {
         for node in &self.bootstrap {
             validate_label(&node.operator)?;
             crate::invitation::validate_endpoint(&node.endpoint, self.policy)?;
+            if node.endpoint.starts_with("iroh://")
+                && (self.bootstrap.len() != 1 || node.operator != INTERNET_OPERATOR)
+            {
+                return Err(Error::InvalidEndpoint);
+            }
             if !seen.insert(&node.endpoint) {
                 return Err(Error::InvalidEndpoint);
             }
@@ -158,6 +186,9 @@ impl Default for Preferences {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct SavedState {
+    // Local references to independent OS-vault host keys. Never part of an invitation.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub host_keys: std::collections::BTreeMap<String, String>,
     pub networks: Vec<Network>,
     pub preferences: Preferences,
 }
@@ -168,6 +199,11 @@ impl SavedState {
         for network in &self.networks {
             network.validate()?;
             if !ids.insert(&network.id) {
+                return Err(Error::InvalidStorage);
+            }
+        }
+        for (id, key) in &self.host_keys {
+            if !ids.contains(id) || !valid_hex(key, 32) || !ids.insert(key) {
                 return Err(Error::InvalidStorage);
             }
         }

@@ -9,12 +9,66 @@ import type {
 } from "../lib/types";
 import { useText } from "../lib/i18n";
 import { Modal, ModalFooter, Notice } from "../components/ui";
+import { internetHost, usesInternet } from "../lib/internet";
 import { LocalEndpointPicker } from "./LocalEndpointPicker";
 export interface DialogProps {
   onClose: () => void;
   busy: boolean;
   error: string | null;
 }
+type ConnectionMode = "internet" | "lan" | "custom";
+
+function ConnectionPicker({
+  mode,
+  onChange,
+}: {
+  mode: ConnectionMode;
+  onChange: (value: ConnectionMode) => void;
+}) {
+  const t = useText();
+  return (
+    <label>
+      {t("connectionMode")}
+      <select
+        value={mode}
+        onChange={(event) => onChange(event.target.value as ConnectionMode)}
+      >
+        <option value="internet">{t("internetMode")}</option>
+        <option value="lan">{t("lanMode")}</option>
+        <option value="custom">{t("customMode")}</option>
+      </select>
+    </label>
+  );
+}
+
+function InternetConsent({
+  consent,
+  onConsent,
+  joining = false,
+}: {
+  consent: boolean;
+  onConsent: (value: boolean) => void;
+  joining?: boolean;
+}) {
+  const t = useText();
+  return (
+    <>
+      <p className="field-hint">
+        {t(joining ? "internetJoinHint" : "internetHostHint")}
+      </p>
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          required
+          checked={consent}
+          onChange={(event) => onConsent(event.target.checked)}
+        />
+        {t("internetConsent")}
+      </label>
+    </>
+  );
+}
+
 export function CreateDialog({
   preferences,
   onCreate,
@@ -33,6 +87,7 @@ export function CreateDialog({
   const t = useText();
   const [label, setLabel] = useState("");
   const [nickname, setNickname] = useState(preferences.nickname);
+  const [mode, setMode] = useState<ConnectionMode>("internet");
   const [subnet, setSubnet] = useState("");
   const [policy, setPolicy] = useState<Policy>("manual");
   const [endpoint, setEndpoint] = useState("");
@@ -47,10 +102,13 @@ export function CreateDialog({
             label: label.trim(),
             nickname: nickname.trim(),
             subnet: subnet.trim(),
-            policy,
-            bootstrap: endpoint.trim()
-              ? [{ endpoint: endpoint.trim(), operator: operator.trim() }]
-              : [],
+            policy: mode === "internet" ? "assisted" : policy,
+            bootstrap:
+              mode === "internet"
+                ? [internetHost]
+                : endpoint.trim()
+                  ? [{ endpoint: endpoint.trim(), operator: operator.trim() }]
+                  : [],
             assistanceAccepted: consent,
           });
         }}
@@ -66,45 +124,31 @@ export function CreateDialog({
             onChange={(e) => setLabel(e.target.value)}
           />
         </label>
-        <label>
-          {t("nickname")}
-          <input
-            value={nickname}
-            maxLength={64}
-            required
-            onChange={(e) => setNickname(e.target.value)}
-          />
-        </label>
-        <p className="muted">{t("chooseConnection")}</p>
-        <LocalEndpointPicker
-          onSelect={(value) => {
-            setEndpoint(value);
-            setOperator(nickname.trim() || preferences.nickname);
+        <ConnectionPicker
+          mode={mode}
+          onChange={(next) => {
+            setMode(next);
             setConsent(false);
+            setEndpoint("");
+            setOperator("");
+            setPolicy("manual");
           }}
         />
-        {endpoint && (
-          <p className="field-hint">
-            <code>{endpoint}</code>
-          </p>
+        {mode === "internet" && (
+          <InternetConsent consent={consent} onConsent={setConsent} />
         )}
-        <details className="advanced">
-          <summary>
-            <Settings />
-            {t("settings")}
-            <ChevronDown />
-          </summary>
-          <div className="advanced-body">
-            <label>
-              {t("subnet")}
-              <input
-                value={subnet}
-                placeholder={t("automaticSubnet")}
-                onChange={(e) => setSubnet(e.target.value)}
-                spellCheck={false}
-              />
-            </label>
-            <p className="field-hint">{t("subnetHelp")}</p>
+        {mode === "lan" && (
+          <LocalEndpointPicker
+            onSelect={(value) => {
+              setEndpoint(value);
+              setOperator(nickname.trim() || preferences.nickname);
+              setConsent(false);
+            }}
+          />
+        )}
+        {mode === "custom" && (
+          <div>
+            {" "}
             <label>
               {t("policy")}
               <select
@@ -123,6 +167,7 @@ export function CreateDialog({
               {t("endpoint")}
               <input
                 value={endpoint}
+                pattern="(tcp|udp)://.+"
                 onChange={(e) => setEndpoint(e.target.value)}
                 placeholder="tcp://192.168.1.12:11010"
                 maxLength={256}
@@ -145,7 +190,6 @@ export function CreateDialog({
             )}
             {policy !== "manual" && (
               <>
-                <p className="field-hint">{t("noBuiltins")}</p>
                 <label className="checkbox">
                   <input
                     type="checkbox"
@@ -162,6 +206,35 @@ export function CreateDialog({
               </>
             )}
           </div>
+        )}
+        <details className="advanced">
+          <summary>
+            <Settings />
+            {t("settings")}
+            <ChevronDown />
+          </summary>
+          <div className="advanced-body">
+            <label>
+              {t("nickname")}
+              <input
+                value={nickname}
+                maxLength={64}
+                required
+                onChange={(e) => setNickname(e.target.value)}
+              />
+            </label>
+
+            <label>
+              {t("subnet")}
+              <input
+                value={subnet}
+                placeholder={t("automaticSubnet")}
+                onChange={(e) => setSubnet(e.target.value)}
+                spellCheck={false}
+              />
+            </label>
+            <p className="field-hint">{t("subnetHelp")}</p>
+          </div>
         </details>
         <ModalFooter
           {...props}
@@ -169,8 +242,8 @@ export function CreateDialog({
           disabled={
             !label.trim() ||
             !nickname.trim() ||
-            !endpoint.trim() ||
-            (policy !== "manual" && !consent)
+            (mode !== "internet" && !endpoint.trim()) ||
+            ((mode === "internet" || policy !== "manual") && !consent)
           }
         />
       </form>
@@ -254,9 +327,17 @@ export function JoinDialog({
             </div>
             {preview.network.bootstrap.map((n) => (
               <div key={n.endpoint}>
-                <dt>{n.operator}</dt>
+                <dt>
+                  {n.endpoint.startsWith("iroh://")
+                    ? internetHost.operator
+                    : n.operator}
+                </dt>
                 <dd>
-                  <code>{n.endpoint}</code>
+                  {n.endpoint.startsWith("iroh://") ? (
+                    t("internetMode")
+                  ) : (
+                    <code>{n.endpoint}</code>
+                  )}
                 </dd>
               </div>
             ))}
@@ -275,20 +356,24 @@ export function JoinDialog({
             />
             {t("trust")}
           </label>
-          {preview.network.policy !== "manual" && (
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                checked={consent}
-                required
-                onChange={(e) => setConsent(e.target.checked)}
-              />
-              {t(
-                preview.network.policy === "direct_only"
-                  ? "directConsent"
-                  : "assistedConsent",
-              )}
-            </label>
+          {usesInternet(preview.network.bootstrap) ? (
+            <InternetConsent joining consent={consent} onConsent={setConsent} />
+          ) : (
+            preview.network.policy !== "manual" && (
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={consent}
+                  required
+                  onChange={(e) => setConsent(e.target.checked)}
+                />
+                {t(
+                  preview.network.policy === "direct_only"
+                    ? "directConsent"
+                    : "assistedConsent",
+                )}
+              </label>
+            )
           )}
           <ModalFooter
             {...props}
@@ -411,6 +496,11 @@ export function SettingsDialog({
   onSave: (policy: Policy, bootstrap: Bootstrap[], consent: boolean) => void;
 }) {
   const t = useText();
+  const [mode, setMode] = useState<ConnectionMode>(
+    usesInternet(network.bootstrap) || network.bootstrap.length === 0
+      ? "internet"
+      : "custom",
+  );
   const [policy, setPolicy] = useState(network.policy);
   const [nodes, setNodes] = useState(network.bootstrap);
   const [consent, setConsent] = useState(false);
@@ -420,109 +510,148 @@ export function SettingsDialog({
         onSubmit={(e) => {
           e.preventDefault();
           onSave(
-            policy,
-            nodes.map((n) => ({
-              endpoint: n.endpoint.trim(),
-              operator: n.operator.trim(),
-            })),
+            mode === "internet" ? "assisted" : policy,
+            mode === "internet"
+              ? usesInternet(network.bootstrap)
+                ? network.bootstrap
+                : [internetHost]
+              : nodes.map((n) => ({
+                  endpoint: n.endpoint.trim(),
+                  operator: n.operator.trim(),
+                })),
             consent,
           );
         }}
       >
-        <LocalEndpointPicker
-          onSelect={(endpoint) => {
-            setPolicy("manual");
-            setNodes([{ endpoint, operator: network.label }]);
+        <ConnectionPicker
+          mode={mode}
+          onChange={(next) => {
+            setMode(next);
             setConsent(false);
+            setPolicy("manual");
+            setNodes([]);
           }}
         />
-        <label>
-          {t("policy")}
-          <select
-            value={policy}
-            onChange={(e) => {
-              setPolicy(e.target.value as Policy);
+        {mode === "internet" && (
+          <InternetConsent
+            joining={
+              usesInternet(network.bootstrap) &&
+              !network.bootstrap.some(
+                (n) => n.endpoint === internetHost.endpoint,
+              )
+            }
+            consent={consent}
+            onConsent={setConsent}
+          />
+        )}
+        {mode === "lan" && (
+          <LocalEndpointPicker
+            onSelect={(endpoint) => {
+              setPolicy("manual");
+              setNodes([{ endpoint, operator: network.label }]);
               setConsent(false);
             }}
-          >
-            <option value="manual">{t("manual")}</option>
-            <option value="assisted">{t("assisted")}</option>
-            <option value="direct_only">{t("directOnly")}</option>
-          </select>
-        </label>
-        <LocalEndpointPicker
-          onSelect={(endpoint) => {
-            setPolicy("manual");
-            setNodes([{ endpoint, operator: network.label }]);
-            setConsent(false);
-          }}
-        />
-        {nodes.map((node, i) => (
-          <fieldset className="node-fields" key={i}>
+          />
+        )}
+        {mode === "custom" && (
+          <>
             <label>
-              {t("endpoint")}
-              <input
-                value={node.endpoint}
-                maxLength={256}
-                spellCheck={false}
-                required
-                onChange={(e) =>
-                  setNodes(
-                    nodes.map((n, j) =>
-                      j === i ? { ...n, endpoint: e.target.value } : n,
-                    ),
-                  )
-                }
-              />
+              {t("policy")}
+              <select
+                value={policy}
+                onChange={(e) => {
+                  setPolicy(e.target.value as Policy);
+                  setConsent(false);
+                }}
+              >
+                <option value="manual">{t("manual")}</option>
+                <option value="assisted">{t("assisted")}</option>
+                <option value="direct_only">{t("directOnly")}</option>
+              </select>
             </label>
-            <label>
-              {t("operator")}
-              <input
-                value={node.operator}
-                maxLength={64}
-                required
-                onChange={(e) =>
-                  setNodes(
-                    nodes.map((n, j) =>
-                      j === i ? { ...n, operator: e.target.value } : n,
-                    ),
-                  )
-                }
-              />
-            </label>
+            {nodes.map((node, i) => (
+              <fieldset className="node-fields" key={i}>
+                <label>
+                  {t("endpoint")}
+                  <input
+                    value={node.endpoint}
+                    pattern="(tcp|udp)://.+"
+                    maxLength={256}
+                    spellCheck={false}
+                    required
+                    onChange={(e) =>
+                      setNodes(
+                        nodes.map((n, j) =>
+                          j === i ? { ...n, endpoint: e.target.value } : n,
+                        ),
+                      )
+                    }
+                  />
+                </label>
+                <label>
+                  {t("operator")}
+                  <input
+                    value={node.operator}
+                    maxLength={64}
+                    required
+                    onChange={(e) =>
+                      setNodes(
+                        nodes.map((n, j) =>
+                          j === i ? { ...n, operator: e.target.value } : n,
+                        ),
+                      )
+                    }
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setNodes(nodes.filter((_, j) => j !== i))}
+                >
+                  {t("removeNode")}
+                </button>
+              </fieldset>
+            ))}
             <button
               type="button"
-              className="text-button"
-              onClick={() => setNodes(nodes.filter((_, j) => j !== i))}
+              disabled={nodes.length >= 4}
+              onClick={() =>
+                setNodes([...nodes, { endpoint: "", operator: "" }])
+              }
             >
-              {t("removeNode")}
+              {t("addNode")}
             </button>
-          </fieldset>
-        ))}
-        <button
-          type="button"
-          disabled={nodes.length >= 4}
-          onClick={() => setNodes([...nodes, { endpoint: "", operator: "" }])}
-        >
-          {t("addNode")}
-        </button>
-        <p className="field-hint">{t("endpointHelp")}</p>
-        {policy !== "manual" && (
-          <label className="checkbox">
-            <input
-              type="checkbox"
-              checked={consent}
-              required
-              onChange={(e) => setConsent(e.target.checked)}
-            />
-            {t(policy === "direct_only" ? "directConsent" : "assistedConsent")}
-          </label>
+            <p className="field-hint">{t("endpointHelp")}</p>
+            {policy !== "manual" && (
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={consent}
+                  required
+                  onChange={(e) => setConsent(e.target.checked)}
+                />
+                {t(
+                  policy === "direct_only"
+                    ? "directConsent"
+                    : "assistedConsent",
+                )}
+              </label>
+            )}
+          </>
         )}
         <Notice>{t("reshare")}</Notice>
         <ModalFooter
           {...props}
-          submit={t("save")}
-          disabled={policy !== "manual" && (!consent || nodes.length === 0)}
+          submit={t(
+            mode === "internet" && !usesInternet(network.bootstrap)
+              ? "saveAndConnect"
+              : "save",
+          )}
+          disabled={
+            mode === "internet"
+              ? !consent
+              : nodes.length === 0 || (policy !== "manual" && !consent)
+          }
         />
       </form>
     </Modal>

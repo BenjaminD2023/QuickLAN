@@ -68,6 +68,7 @@ fn start(
     let session = random_hex(16).unwrap();
     let subnet = "10.73.42.0/24".to_owned();
     let request = HelperRequest::Start {
+        host_key: None,
         protocol: 1,
         session_id: session.clone(),
         network: Network {
@@ -137,6 +138,10 @@ fn main() {
     assert_eq!(before, routes(), "routes changed after controller loss");
     #[cfg(any(target_os = "macos", windows))]
     desktop_launcher(&path);
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(2).as_deref() == Some("--installed") {
+        desktop_launcher(&path);
+    }
     println!("Native IPC, real virtual interface, stop, controller-loss cleanup and route restoration passed.");
 }
 
@@ -144,12 +149,13 @@ fn main() {
 /// as the direct helper checks above. Hosted CI cannot verify an ordinary user's
 /// permission dialog, but must still execute AppleScript / ShellExecute and the
 /// executable substitution defenses rather than bypassing that code entirely.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 fn desktop_launcher(path: &std::path::Path) {
     use quicklan_core::runtime::{NetworkRuntime, RuntimeEvent};
     use sha2::{Digest, Sha256};
     fn request() -> HelperRequest {
         HelperRequest::Start {
+            host_key: None,
             protocol: 1,
             session_id: random_hex(16).unwrap(),
             network: Network {

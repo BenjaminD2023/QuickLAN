@@ -5,6 +5,8 @@ use std::{path::Path, time::Duration};
 
 pub struct ElevatedChild {
     pub pid: u32,
+    #[cfg(target_os = "linux")]
+    process: std::cell::RefCell<std::process::Child>,
     #[cfg(windows)]
     handle: std::os::windows::io::OwnedHandle,
     #[cfg(windows)]
@@ -12,7 +14,27 @@ pub struct ElevatedChild {
 }
 impl ElevatedChild {
     pub fn wait(&self, timeout: Duration) -> bool {
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
+        {
+            let deadline = Instant::now() + timeout;
+            loop {
+                if self
+                    .process
+                    .borrow_mut()
+                    .try_wait()
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
+                    return true;
+                }
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        }
+        #[cfg(all(unix, not(target_os = "linux")))]
         {
             let deadline = Instant::now() + timeout;
             while Instant::now() < deadline {
@@ -212,7 +234,40 @@ pub fn launch(engine: &Path, digest: &str, endpoint: &str, parent: u32) -> Resul
     })
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+pub fn launch(engine: &Path, digest: &str, endpoint: &str, parent: u32) -> Result<ElevatedChild> {
+    use std::os::unix::fs::MetadataExt;
+    use std::process::{Command, Stdio};
+
+    // The installed .deb puts the engine under /usr/lib. Validate every
+    // component before hashing so the user cannot swap an ancestor or helper
+    // between verification and the policy agent's exec. No shell is involved.
+    if !engine.is_absolute() || engine.canonicalize().map_err(|_| Error::UnsafePath)? != engine {
+        return Err(Error::UnsafePath);
+    }
+    for component in engine.ancestors() {
+        let stat = std::fs::symlink_metadata(component).map_err(|_| Error::UnsafePath)?;
+        if stat.uid() != 0 || stat.mode() & 0o022 != 0 {
+            return Err(Error::UnsafePath);
+        }
+    }
+    super::verified(engine, digest)?;
+    let child = Command::new("/usr/bin/pkexec")
+        .arg("--disable-internal-agent")
+        .arg(engine)
+        .args(["--ipc", endpoint, "--parent-pid", &parent.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| Error::PermissionDenied)?;
+    Ok(ElevatedChild {
+        pid: child.id(),
+        process: std::cell::RefCell::new(child),
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn launch(_: &Path, _: &str, _: &str, _: u32) -> Result<ElevatedChild> {
     Err(Error::HelperUnavailable)
 }

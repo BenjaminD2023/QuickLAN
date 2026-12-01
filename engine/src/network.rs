@@ -1,4 +1,6 @@
 //! Owns exactly one upstream Instance; deliberately never starts EasyTier RPC.
+#[path = "internet.rs"]
+mod internet;
 use easytier::{
     common::{
         config::{ConfigLoader, TomlConfigLoader, process_secure_mode_cfg},
@@ -8,10 +10,11 @@ use easytier::{
     peers::route_trait::NextHopPolicy,
     proto::common::SecureModeConfig,
 };
+use internet::MeshTransport;
 #[cfg(not(target_os = "android"))]
 use network_interface::{NetworkInterface, NetworkInterfaceConfig};
 use quicklan_core::{
-    adapter::{candidate_config, Peer, PeerPath},
+    adapter::{Peer, PeerPath, candidate_config},
     error::{Error, Result},
     model::{Network, Secret},
     protocol::EngineReply,
@@ -33,6 +36,7 @@ struct MobileAttach {
 
 pub struct NetworkSession {
     instance: Instance,
+    internet: Option<MeshTransport>,
     subnet: String,
     direct_only: bool,
     #[cfg(target_os = "android")]
@@ -44,6 +48,7 @@ impl NetworkSession {
         credential: &Secret,
         nickname: &str,
         session_id: &str,
+        hosts_internet: bool,
     ) -> Result<Instance> {
         if !quicklan_core::model::valid_hex(session_id, 32) {
             return Err(Error::Unauthorized);
@@ -66,6 +71,12 @@ impl NetworkSession {
         // Unique ownership avoids opening a shared adapter created by another VPN.
         let mut flags = cfg.get_flags();
         flags.dev_name = format!("ql{}", &session_id[..10]);
+        // In an invited Internet group the host also carries packets between
+        // members while they negotiate a faster direct link. private_mode
+        // rejects foreign networks. The network credential stays mandatory.
+        if hosts_internet {
+            flags.disable_relay_data = false;
+        }
         cfg.set_flags(flags);
         cfg.set_secure_mode(Some(
             process_secure_mode_cfg(SecureModeConfig {
@@ -82,6 +93,16 @@ impl NetworkSession {
             .get_global_ctx()
             .replace_stun_info_collector(Box::new(StunInfoCollector::new(vec![], vec![], vec![])));
         Ok(instance)
+    }
+
+    async fn finish_start(&mut self, network: &Network, host_key: Option<&Secret>) -> Result<()> {
+        if let Some(id) = network.internet_id() {
+            let seed = host_key.map(Secret::seed).transpose()?;
+            self.internet = Some(
+                MeshTransport::start(seed.as_deref(), id, self.instance.get_peer_manager()).await?,
+            );
+        }
+        self.wait_for_dhcp().await
     }
 
     async fn wait_for_dhcp(&mut self) -> Result<()> {
@@ -112,15 +133,23 @@ impl NetworkSession {
         credential: &Secret,
         nickname: &str,
         session_id: &str,
+        host_key: Option<&Secret>,
     ) -> Result<Self> {
         quicklan_core::routes::check_conflicts(
             &network.subnet,
             &quicklan_core::system_routes::read()?,
             &[],
         )?;
-        let instance = Self::prepare_instance(network, credential, nickname, session_id)?;
+        let instance = Self::prepare_instance(
+            network,
+            credential,
+            nickname,
+            session_id,
+            host_key.is_some(),
+        )?;
         let mut session = Self {
             instance,
+            internet: None,
             subnet: network.subnet.clone(),
             direct_only: network.policy == quicklan_core::model::Policy::DirectOnly,
         };
@@ -128,7 +157,7 @@ impl NetworkSession {
             Ok(Ok(())) => {
                 // Upstream DHCP creates the virtual interface asynchronously.
                 // Do not report an address until creation has succeeded.
-                match session.wait_for_dhcp().await {
+                match session.finish_start(network, host_key).await {
                     Ok(()) => Ok(session),
                     Err(error) => {
                         session.stop().await;
@@ -149,13 +178,21 @@ impl NetworkSession {
         credential: &Secret,
         nickname: &str,
         session_id: &str,
+        host_key: Option<&Secret>,
         tun: std::sync::Arc<dyn MobileTun>,
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<Self> {
         reject_overlay_bootstrap(network)?;
-        let instance = Self::prepare_instance(network, credential, nickname, session_id)?;
+        let instance = Self::prepare_instance(
+            network,
+            credential,
+            nickname,
+            session_id,
+            host_key.is_some(),
+        )?;
         let mut session = Self {
             instance,
+            internet: None,
             subnet: network.subnet.clone(),
             direct_only: network.policy == quicklan_core::model::Policy::DirectOnly,
             mobile: Some(MobileAttach {
@@ -170,7 +207,7 @@ impl NetworkSession {
                     .await
                     .map_err(|_| Error::CoreFailed)?
                     .map_err(|_| Error::CoreFailed)?;
-                session.wait_for_dhcp().await
+                session.finish_start(network,host_key).await
             } => result,
             _ = async {
                 while !stop.load(std::sync::atomic::Ordering::SeqCst) {
@@ -261,14 +298,21 @@ impl NetworkSession {
                 .into_iter()
                 .filter(|c| !c.is_closed)
                 .collect::<Vec<_>>();
-            let direct = !live.is_empty();
-            let latency_ms = live
-                .iter()
-                .filter_map(|c| c.stats.as_ref())
+            // Use EasyTier’s primary session for the reported hop. Multiple
+            // transports can coexist while a connection moves to a direct path.
+            let connection = live.iter().min_by_key(|c| {
+                c.stats.as_ref().map_or(u64::MAX, |s| {
+                    if s.latency_us == 0 {
+                        u64::MAX
+                    } else {
+                        s.latency_us as u64
+                    }
+                })
+            });
+            let latency_ms = connection
+                .and_then(|c| c.stats.as_ref())
                 .filter(|s| s.latency_us > 0)
-                .map(|s| s.latency_us)
-                .min()
-                .map(|us| us as f64 / 1000.0);
+                .map(|s| s.latency_us as f64 / 1000.0);
             let gateway = map
                 .get_gateway_peer_id(route.peer_id, NextHopPolicy::LeastHop)
                 .await;
@@ -284,8 +328,16 @@ impl NetworkSession {
                     .get_foreign_network_client()
                     .has_next_hop(route.peer_id)
             };
-            let path = if direct {
-                PeerPath::Direct
+            let path = if let Some(connection) = connection {
+                match connection.tunnel.as_ref() {
+                    Some(tunnel) if tunnel.tunnel_type == "iroh" => self
+                        .internet
+                        .as_ref()
+                        .zip(tunnel.remote_addr.as_ref())
+                        .and_then(|(transport, addr)| transport.path(&addr.url))
+                        .unwrap_or(PeerPath::Unknown),
+                    _ => PeerPath::Direct,
+                }
             } else if relay_live && !self.direct_only {
                 PeerPath::Relayed
             } else {
@@ -316,6 +368,7 @@ impl NetworkSession {
     }
 
     pub async fn stop(&mut self) {
+        self.internet.take();
         #[cfg(target_os = "android")]
         self.release_mobile_tun().await;
         let _ = tokio::time::timeout(Duration::from_secs(5), self.instance.clear_resources()).await;

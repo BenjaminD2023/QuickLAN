@@ -152,13 +152,14 @@ impl<S: Store> App<S> {
         if policy != Policy::Manual && !assistance_accepted {
             return Err(Error::AssistanceConsentRequired);
         }
-        let network = Network {
+        let mut network = Network {
             id: random_hex(16)?,
             label,
             subnet,
             policy,
             bootstrap,
         };
+        let new_host = Self::prepare_host(&mut network)?;
         network.validate()?;
         crate::routes::check_conflicts(
             &network.subnet,
@@ -170,7 +171,7 @@ impl<S: Store> App<S> {
                 .map(|n| n.subnet.clone())
                 .collect::<Vec<_>>(),
         )?;
-        self.insert(network.clone(), Secret::generate()?)?;
+        self.insert(network.clone(), Secret::generate()?, new_host)?;
         Ok(network)
     }
     pub fn create_with_nickname(
@@ -212,19 +213,69 @@ impl<S: Store> App<S> {
             .ok_or(Error::NotFound)?;
         network.policy = policy;
         network.bootstrap = bootstrap;
+        let new_host = Self::prepare_host(network)?;
         network.validate()?;
-        self.store.save(&updated)?;
+        let previous = self.saved.host_keys.get(id).cloned();
+        if let Some((key_id, _)) = &new_host {
+            updated.host_keys.insert(id.into(), key_id.clone());
+        }
+        self.save_with_host(&updated, new_host.as_ref())?;
+        if new_host.is_some() {
+            if let Some(old) = previous {
+                let _ = self.store.remove_secret(&old);
+            }
+        }
         self.saved = updated;
         Ok(())
     }
-    fn insert(&mut self, network: Network, secret: Secret) -> Result<()> {
+    fn prepare_host(network: &mut Network) -> Result<Option<(String, Secret)>> {
+        if network.internet_id() != Some("host") {
+            return Ok(None);
+        }
+        if network.policy != Policy::Assisted || network.bootstrap.len() != 1 {
+            return Err(Error::InvalidEndpoint);
+        }
+        let key = Secret::generate()?;
+        network.bootstrap[0] = Bootstrap {
+            endpoint: format!("iroh://{}", key.endpoint_id()?),
+            operator: crate::model::INTERNET_OPERATOR.into(),
+        };
+        Ok(Some((random_hex(16)?, key)))
+    }
+    fn save_with_host(
+        &mut self,
+        updated: &SavedState,
+        host: Option<&(String, Secret)>,
+    ) -> Result<()> {
+        updated.validate()?;
+        if let Some((id, key)) = host {
+            self.store.put_secret(id, key)?;
+        }
+        if let Err(e) = self.store.save(updated) {
+            if let Some((id, _)) = host {
+                let _ = self.store.remove_secret(id);
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+    fn insert(
+        &mut self,
+        network: Network,
+        secret: Secret,
+        host: Option<(String, Secret)>,
+    ) -> Result<()> {
         if self.saved.networks.iter().any(|n| n.id == network.id) {
             return Err(Error::AlreadySaved);
         }
         let mut updated = self.saved.clone();
         updated.networks.push(network.clone());
+        if let Some((id, _)) = &host {
+            updated.host_keys.insert(network.id.clone(), id.clone());
+        }
+        updated.validate()?;
         self.store.put_secret(&network.id, &secret)?;
-        if let Err(error) = self.store.save(&updated) {
+        if let Err(error) = self.save_with_host(&updated, host.as_ref()) {
             // Crash between these stores can leave an inaccessible orphan credential,
             // but must never leave a plaintext secret or claim a saved network.
             let _ = self.store.remove_secret(&network.id);
@@ -275,7 +326,23 @@ impl<S: Store> App<S> {
                 .map(|n| n.subnet.clone())
                 .collect::<Vec<_>>(),
         )?;
-        self.insert(network.clone(), invitation.credential.clone())?;
+        if let Ok(existing) = self.network(&network.id) {
+            // New invitations can update a saved network's connection settings.
+            if existing.subnet != network.subnet
+                || self.store.get_secret(&network.id)?.expose() != invitation.credential.expose()
+                || (existing.policy == network.policy && existing.bootstrap == network.bootstrap)
+            {
+                return Err(Error::AlreadySaved);
+            }
+            self.update_settings(
+                &network.id,
+                network.policy,
+                network.bootstrap.clone(),
+                assistance_accepted,
+            )?;
+        } else {
+            self.insert(network.clone(), invitation.credential.clone(), None)?;
+        }
         self.pending = None;
         Ok(network)
     }
@@ -306,11 +373,15 @@ impl<S: Store> App<S> {
         self.store.remove_secret(id)?;
         let mut updated = self.saved.clone();
         updated.networks.retain(|n| n.id != id);
+        let host = updated.host_keys.remove(id);
         if let Err(e) = self.store.save(&updated) {
             let _ = self.store.put_secret(id, &previous);
             return Err(e);
         }
         self.saved = updated;
+        if let Some(key) = host {
+            let _ = self.store.remove_secret(&key);
+        }
         if self.lifecycle.snapshot().network_id.as_deref() == Some(id) {
             self.disconnect()?;
         }
@@ -325,14 +396,18 @@ impl<S: Store> App<S> {
             "{} (replacement)",
             original.label.chars().take(48).collect::<String>()
         );
-        let network = Network {
+        let mut network = Network {
             id: random_hex(16)?,
             label,
             ..original
         };
         // A replacement intentionally shares the addressing proposal. One active
         // network and explicit migration are required; the old network is retained.
-        self.insert(network.clone(), Secret::generate()?)?;
+        if network.internet_id().is_some() {
+            network.bootstrap[0].endpoint = crate::model::INTERNET_HOST.into();
+        }
+        let new_host = Self::prepare_host(&mut network)?;
+        self.insert(network.clone(), Secret::generate()?, new_host)?;
         Ok(network)
     }
     pub fn save_preferences(&mut self, preferences: Preferences) -> Result<()> {
@@ -350,7 +425,19 @@ impl<S: Store> App<S> {
         self.events.record(&self.lifecycle.snapshot());
         let result = if self.runtime.as_ref().is_some_and(|r| r.available()) {
             self.store.get_secret(id).and_then(|credential| {
+                let host_key = match (network.internet_id(), self.saved.host_keys.get(id)) {
+                    (Some(endpoint), Some(key_id)) => {
+                        let key = self.store.get_secret(key_id)?;
+                        if key.endpoint_id()? == endpoint {
+                            Some(key)
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
                 let request = helper::HelperRequest::Start {
+                    host_key,
                     protocol: 1,
                     session_id: random_hex(16)?,
                     network,
