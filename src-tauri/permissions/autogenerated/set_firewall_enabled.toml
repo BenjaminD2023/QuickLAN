@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-firewall-enabled"
+description = "Enables the set_firewall_enabled command without any pre-configured scope."
+commands.allow = ["set_firewall_enabled"]
+
+[[permission]]
+identifier = "deny-set-firewall-enabled"
+description = "Denies the set_firewall_enabled command without any pre-configured scope."
+commands.deny = ["set_firewall_enabled"]

@@ -80,7 +80,8 @@ async function checkAndroid(device, hostIp) {
   await page
     .getByText("Connected", { exact: true })
     .waitFor({ timeout: 120000 });
-  await page.getByRole("button", { name: /Linux host/ }).waitFor();
+  const hostRow = page.getByRole("button", { name: /Linux host/ });
+  await hostRow.waitFor();
   const guestIp = (await page.locator(".virtual-ip").innerText()).trim();
   assert(
     isIPv4(guestIp) && guestIp.startsWith("10.245.173.") && guestIp !== hostIp,
@@ -109,6 +110,7 @@ async function checkAndroid(device, hostIp) {
     );
   }
 
+  const pathBeforePing = await hostRow.locator(".peer-path").innerText();
   const ping = await device.shell(`ping -n -c 15 -i 0.3 -w 18 ${hostIp}`);
   const text = ping.toString();
   const times = [...text.matchAll(/time[=<]([0-9.]+)\s*ms/g)]
@@ -119,6 +121,8 @@ async function checkAndroid(device, hostIp) {
     JSON.stringify({
       measurement: "Android emulator to its Linux runner over QuickLAN",
       protocol: "ICMP",
+      path_before: pathBeforePing,
+      path_after: await hostRow.locator(".peer-path").innerText(),
       sent: 15,
       received: times.length,
       loss_percent: (100 * (15 - times.length)) / 15,

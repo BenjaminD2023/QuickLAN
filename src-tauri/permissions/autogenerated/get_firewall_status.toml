@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-firewall-status"
+description = "Enables the get_firewall_status command without any pre-configured scope."
+commands.allow = ["get_firewall_status"]
+
+[[permission]]
+identifier = "deny-get-firewall-status"
+description = "Denies the get_firewall_status command without any pre-configured scope."
+commands.deny = ["get_firewall_status"]

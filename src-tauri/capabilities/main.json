@@ -7,6 +7,8 @@
   ],
   "permissions": [
     "allow-get-state",
+    "allow-get-firewall-status",
+    "allow-set-firewall-enabled",
     "allow-get-local-endpoints",
     "allow-probe-service",
     "allow-create-network",

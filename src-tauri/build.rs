@@ -14,6 +14,8 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "get_state",
+            "get_firewall_status",
+            "set_firewall_enabled",
             "get_local_endpoints",
             "probe_service",
             "update_settings",
