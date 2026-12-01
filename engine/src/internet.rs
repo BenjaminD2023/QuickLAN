@@ -3,11 +3,12 @@
 //! fallback. EasyTier authenticates membership on the inner stream before it
 //! admits the peer. Only explicitly assisted networks start this transport.
 use easytier::{
-    peers::peer_manager::PeerManager,
+    peers::{PeerPacketFilter, peer_manager::PeerManager},
     proto::common::TunnelInfo,
     tunnel::{
         Tunnel,
         common::{FramedReader, FramedWriter, TunnelWrapper},
+        packet_def::{PacketType, ZCPacket},
     },
 };
 use iroh::{
@@ -34,6 +35,46 @@ const HANDSHAKE: Duration = Duration::from_secs(15);
 // Same maximum frame as the pinned EasyTier TCP tunnel.
 const FRAME_LIMIT: usize = 2000;
 type Connections = Arc<Mutex<HashMap<String, Connection>>>;
+
+// The overlay interface is visible to OS address enumeration. A QUIC probe
+// addressed to that interface could otherwise validate a route through itself.
+// At this boundary EasyTier has already checked the local IPv4 destination.
+struct UnderlaySocketFilter(Endpoint);
+
+fn udp_destination(ip: &[u8]) -> Option<u16> {
+    if ip.len() < 20 || ip[0] >> 4 != 4 || ip[9] != 17 {
+        return None;
+    }
+    let offset = usize::from(ip[0] & 15) * 4;
+    let fragment_offset = u16::from_be_bytes([ip[6], ip[7]]) & 0x1fff;
+    if offset < 20 || ip.len() < offset + 8 || fragment_offset != 0 {
+        return None;
+    }
+    Some(u16::from_be_bytes([ip[offset + 2], ip[offset + 3]]))
+}
+
+#[async_trait::async_trait]
+impl PeerPacketFilter for UnderlaySocketFilter {
+    async fn try_process_packet_from_peer(&self, packet: ZCPacket) -> Option<ZCPacket> {
+        if packet
+            .peer_manager_header()
+            .is_some_and(|h| h.packet_type == PacketType::Data as u8)
+        {
+            if let Some(port) = udp_destination(packet.payload()) {
+                // The current bound port can change when the physical network changes.
+                if self
+                    .0
+                    .bound_sockets()
+                    .iter()
+                    .any(|s| s.is_ipv4() && s.port() == port)
+                {
+                    return None;
+                }
+            }
+        }
+        Some(packet)
+    }
+}
 
 pub struct MeshTransport {
     task: JoinHandle<()>,
@@ -81,6 +122,9 @@ impl MeshTransport {
             .await
             .map_err(|_| Error::CoreFailed)?
             .map_err(|_| Error::CoreFailed)?;
+        manager
+            .add_packet_process_pipeline(Box::new(Arc::new(UnderlaySocketFilter(endpoint.clone()))))
+            .await;
         let links = Connections::default();
         let ep = endpoint.clone();
         let live = links.clone();
@@ -217,4 +261,60 @@ fn stream_tunnel(
         FramedWriter::new(send),
         Some(info),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn overlay_drops_probes_to_the_owned_udp_socket_and_passes_application_traffic() {
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .clear_ip_transports()
+            .bind_addr("127.0.0.1:0")
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let port = endpoint.bound_sockets()[0].port();
+        let filter = UnderlaySocketFilter(endpoint.clone());
+        let incoming = |port: u16| {
+            let mut ip = [0; 28];
+            ip[0] = 0x45;
+            ip[9] = 17;
+            ip[22..24].copy_from_slice(&port.to_be_bytes());
+            let mut packet = ZCPacket::new_with_payload(&ip);
+            packet.fill_peer_manager_hdr(1, 2, PacketType::Data as u8);
+            packet
+        };
+        assert!(
+            filter
+                .try_process_packet_from_peer(incoming(port))
+                .await
+                .is_none()
+        );
+        assert!(
+            filter
+                .try_process_packet_from_peer(incoming(port ^ 1))
+                .await
+                .is_some()
+        );
+        endpoint.close().await;
+    }
+
+    #[test]
+    fn reads_udp_port_only_from_first_ipv4_fragment_including_options() {
+        let mut packet = [0; 32];
+        packet[0] = 0x46;
+        packet[9] = 17;
+        packet[26..28].copy_from_slice(&49321u16.to_be_bytes());
+        assert_eq!(udp_destination(&packet), Some(49321));
+        packet[7] = 1;
+        assert_eq!(udp_destination(&packet), None);
+        packet[7] = 0;
+        packet[9] = 6;
+        assert_eq!(udp_destination(&packet), None);
+        packet[9] = 17;
+        assert_eq!(udp_destination(&packet[..28]), None);
+    }
 }

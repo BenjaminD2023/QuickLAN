@@ -74,8 +74,13 @@ impl NetworkSession {
         // In an invited Internet group the host also carries packets between
         // members while they negotiate a faster direct link. private_mode
         // rejects foreign networks. The network credential stays mandatory.
-        if hosts_internet {
+        let internet = network.internet_id().is_some();
+        if internet && hosts_internet {
             flags.disable_relay_data = false;
+            let subnet = cfg.get_ipv4().ok_or(Error::InvalidSubnet)?;
+            let host = subnet.network().iter().nth(1).ok_or(Error::InvalidSubnet)?;
+            cfg.set_ipv4(Some(host));
+            cfg.set_dhcp(false);
         }
         cfg.set_flags(flags);
         cfg.set_secure_mode(Some(
@@ -86,7 +91,10 @@ impl NetworkSession {
             })
             .map_err(|_| Error::CoreFailed)?,
         ));
-        let instance = Instance::new(cfg);
+        let mut instance = Instance::new(cfg);
+        if internet && !hosts_internet {
+            instance.quicklan_enable_internet_guest_dhcp();
+        }
         // Replace *all* discovery defaults before any networking tasks start.
         // Custom configured peer endpoints are the only network destinations seeded here.
         instance
@@ -483,6 +491,65 @@ fn bootstrap_ipv4(endpoint: &str) -> Option<Ipv4Addr> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn internet_addresses_are_distinct_before_any_peer_is_reachable() {
+        use super::*;
+        use quicklan_core::model::{Bootstrap, INTERNET_OPERATOR, Policy};
+
+        let key = Secret::generate().unwrap();
+        let network = Network {
+            id: "12".repeat(16),
+            label: "Address test".into(),
+            subnet: "10.73.42.0/24".into(),
+            policy: Policy::Assisted,
+            bootstrap: vec![Bootstrap {
+                endpoint: format!("iroh://{}", key.endpoint_id().unwrap()),
+                operator: INTERNET_OPERATOR.into(),
+            }],
+        };
+        let secret = Secret::generate().unwrap();
+        for session_id in ["ab".repeat(16), "cd".repeat(16)] {
+            let host =
+                NetworkSession::prepare_instance(&network, &secret, "Host", &session_id, true)
+                    .unwrap();
+            let ctx = host.get_global_ctx();
+            assert!(!ctx.config.get_dhcp());
+            assert_eq!(ctx.get_ipv4().unwrap().to_string(), "10.73.42.1/24");
+        }
+        // Start the actual allocator offline, before the host advertises .1.
+        let mut guest =
+            NetworkSession::prepare_instance(&network, &secret, "Guest", &"ef".repeat(16), false)
+                .unwrap();
+        let ctx = guest.get_global_ctx();
+        let subnet = ctx.config.get_ipv4().unwrap();
+        let expected = easytier::quicklan_policy::internet_guest_ipv4(
+            subnet,
+            guest.get_peer_manager().my_peer_id(),
+            &Default::default(),
+        )
+        .unwrap();
+        assert!((2..=254).contains(&expected.address().octets()[3]));
+        let mut flags = ctx.get_flags();
+        flags.no_tun = true;
+        ctx.set_flags(flags);
+        ctx.config.set_listeners(vec![]);
+        guest.run().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let observed = ctx.get_ipv4().unwrap();
+                if observed.address() != subnet.first_address() {
+                    assert_eq!(observed, expected);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        guest.clear_resources().await;
+    }
+
     #[test]
     fn packet_scope_rejects_foreign_addresses_broadcast_ipv6_and_truncation() {
         use easytier::quicklan_policy::allow_ipv4;

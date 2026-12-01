@@ -19,6 +19,13 @@ Medians and percentiles cover replies received before the deadline. Both public
 runs failed the test's zero-loss criterion. Two peers sharing one physical
 machine cannot establish WAN latency between different homes or mobile networks.
 
+In a repeat using the updated dependencies and public discovery, the direct
+path was active for all 25 echoes. All arrived on time (median 5.23 ms, p95
+24.28 ms). An offline, three-member run with native EasyTier direct sockets
+disabled also delivered every echo between two guests through their host
+(median 11.24 ms, p95 35.35 ms). Forcing the public relay again delivered
+25/25, with median 792.28 ms and p95 948.52 ms. [Measured sample windows and paths](evidence/iroh-transport-macos.json)
+
 ## 0.2.2 Android and route-coexistence preview
 
 Local Android 15 API 35 ARM64 emulator pair (`emulator-5554` / `emulator-5556`)

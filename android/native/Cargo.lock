@@ -4221,6 +4221,7 @@ dependencies = [
 name = "quicklan-android"
 version = "0.3.0"
 dependencies = [
+ "async-trait",
  "easytier",
  "iroh",
  "jni 0.21.1",

@@ -97,7 +97,41 @@
  pub mod instance;
 --- a/easytier/src/instance/instance.rs
 +++ b/easytier/src/instance/instance.rs
-@@ -829,7 +829,10 @@
+@@ -610,6 +610,8 @@
+ }
+ 
+ pub struct Instance {
++    #[cfg(feature = "quicklan")]
++    quicklan_internet_guest: bool,
+     inst_name: String,
+ 
+     id: uuid::Uuid,
+@@ -699,6 +701,8 @@
+         let socks5_server = Socks5Server::new(global_ctx.clone(), peer_manager.clone(), None);
+ 
+         Instance {
++            #[cfg(feature = "quicklan")]
++            quicklan_internet_guest: false,
+             inst_name: global_ctx.inst_name.clone(),
+             id,
+ 
+@@ -820,16 +824,26 @@
+         tracing::debug!("nic ctx updated.");
+     }
+ 
++    #[cfg(feature = "quicklan")]
++    pub fn quicklan_enable_internet_guest_dhcp(&mut self) {
++        self.quicklan_internet_guest = true;
++    }
++
+     // Warning, if there is an IP conflict in the network when using DHCP, the IP will be automatically changed.
+     fn check_dhcp_ip_conflict(&self) {
+         use rand::Rng;
++        #[cfg(feature = "quicklan")]
++        let internet_guest = self.quicklan_internet_guest.then(|| self.peer_manager.my_peer_id());
+         let peer_manager_c = Arc::downgrade(&self.peer_manager.clone());
+         let global_ctx_c = self.get_global_ctx();
+         #[cfg(feature = "tun")]
          let nic_ctx = self.nic_ctx.clone();
          let _peer_packet_receiver = self.peer_packet_receiver.clone();
          tokio::spawn(async move {
@@ -108,7 +142,7 @@
              let mut current_dhcp_ip: Option<Ipv4Inet> = None;
              let mut next_sleep_time = 0;
              let nic_closed_notifier = Arc::new(Notify::new());
-@@ -848,7 +851,7 @@
+@@ -848,7 +862,7 @@
  
                  // do not allocate ip if no peer connected
                  let routes = peer_manager_c.list_routes().await;
@@ -117,7 +151,14 @@
                      next_sleep_time = 1;
                      continue;
                  } else {
-@@ -861,10 +864,16 @@
+@@ -856,29 +870,54 @@
+                 }
+ 
+                 let mut used_ipv4 = HashSet::new();
++                #[cfg(feature = "quicklan")]
++                let mut keep_guest_lease = internet_guest.is_some();
+                 for route in routes {
+                     let Some(peer_ipv4_addr) = route.ipv4_addr else {
                          continue;
                      };
  
@@ -127,6 +168,13 @@
 +                    let peer_ipv4_addr: Ipv4Inet = peer_ipv4_addr.into();
 +                    #[cfg(feature = "quicklan")]
 +                    if peer_ipv4_addr.network() != default_ipv4_addr.network() { continue; }
++                    #[cfg(feature = "quicklan")]
++                    if Some(peer_ipv4_addr) == current_dhcp_ip
++                        && internet_guest.is_some_and(|local_id| route.peer_id < local_id)
++                    {
++                        // A simultaneous claim has one winner. Higher peer IDs move.
++                        keep_guest_lease = false;
++                    }
 +                    used_ipv4.insert(peer_ipv4_addr);
 +                }
 +
@@ -134,10 +182,36 @@
                  let dhcp_inet = used_ipv4.iter().next().unwrap_or(&default_ipv4_addr);
 +                #[cfg(feature = "quicklan")]
 +                let dhcp_inet = &default_ipv4_addr;
++                #[cfg(not(feature = "quicklan"))]
++                let keep_guest_lease = false;
                  // if old ip is already in this subnet and not conflicted, use it
                  if let Some(ip) = current_dhcp_ip
                      && ip.network() == dhcp_inet.network()
-@@ -1037,7 +1046,7 @@
+-                    && !used_ipv4.contains(&ip)
++                    && (!used_ipv4.contains(&ip) || keep_guest_lease)
+                 {
+                     continue;
+                 }
+ 
+                 // find an available ip in the subnet
+-                let candidate_ipv4_addr = dhcp_inet.network().iter().find(|ip| {
++                let first_available = || dhcp_inet.network().iter().find(|ip| {
+                     ip.address() != dhcp_inet.first_address()
+                         && ip.address() != dhcp_inet.last_address()
+                         && !used_ipv4.contains(ip)
+                 });
++
++                #[cfg(feature = "quicklan")]
++                let candidate_ipv4_addr = match internet_guest {
++                    Some(peer_id) => crate::quicklan_policy::internet_guest_ipv4(*dhcp_inet, peer_id, &used_ipv4),
++                    None => first_available(),
++                };
++                #[cfg(not(feature = "quicklan"))]
++                let candidate_ipv4_addr = first_available();
+ 
+                 if current_dhcp_ip == candidate_ipv4_addr {
+                     continue;
+@@ -1037,7 +1076,7 @@
              Self::clear_nic_ctx(self.nic_ctx.clone(), self.peer_packet_receiver.clone()).await;
  
              #[cfg(not(mobile))]
@@ -146,7 +220,7 @@
                  let (output_tx, output_rx) = oneshot::channel();
                  self.check_for_static_ip(output_tx);
                  output_rx.await.unwrap()?;
-@@ -1078,11 +1087,14 @@
+@@ -1078,11 +1117,14 @@
              .reload_rules(AclRuleBuilder::build(&self.global_ctx)?.as_ref());
  
          // run after tun device created, so listener can bind to tun device, which may be required by win 10
@@ -166,21 +240,21 @@
  
          self.udp_hole_puncher.lock().await.run().await?;
          self.tcp_hole_puncher.lock().await.run().await?;
-@@ -1552,6 +1564,13 @@
-     #[cfg(feature = "tun")]
-     pub fn get_nic_ctx(&self) -> ArcNicCtx {
+@@ -1554,6 +1596,13 @@
          self.nic_ctx.clone()
-+    }
-+
+     }
+ 
 +    #[cfg(all(feature = "tun", feature = "quicklan"))]
 +    pub async fn quicklan_ifname(&self) -> Option<String> {
 +        let guard = self.nic_ctx.lock().await;
 +        let nic = guard.as_ref()?.nic_ctx.as_ref()?.downcast_ref::<NicCtx>()?;
 +        nic.ifname().await
-     }
- 
++    }
++
      pub fn get_peer_packet_receiver(&self) -> Arc<Mutex<PacketRecvChanReceiver>> {
-@@ -1583,11 +1602,17 @@
+         self.peer_packet_receiver.clone()
+     }
+@@ -1583,12 +1632,18 @@
              .await
              .with_context(|| "add ip failed")?;
  
@@ -199,6 +273,7 @@
 +        ).await;
          Ok(())
      }
+ 
 --- a/easytier/src/peers/peer_manager.rs
 +++ b/easytier/src/peers/peer_manager.rs
 @@ -911,7 +911,7 @@
@@ -294,7 +369,7 @@
                          peer_mgr_hdr.packet_type = PacketType::Pong as u8;
 --- /dev/null
 +++ b/easytier/src/quicklan_policy.rs
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,67 @@
 +//! QuickLAN scope checks, applied to plaintext before TUN delivery / encryption.
 +use cidr::Ipv4Inet;
 +use std::net::Ipv4Addr;
@@ -323,6 +398,43 @@
 +        p[16] = 8; assert!(!allow_ipv4(&p, proposal, local, false));
 +        p[16] = 10; p[19] = 255; assert!(!allow_ipv4(&p, proposal, local, false));
 +        p[0] = 0x60; assert!(!allow_ipv4(&p, proposal, local, false));
++    }
++}
++
++/// Pick a guest address inside the validated QuickLAN /24. The owner always holds .1.
++pub fn internet_guest_ipv4(
++    subnet: Ipv4Inet,
++    peer_id: u32,
++    used: &std::collections::HashSet<Ipv4Inet>,
++) -> Option<Ipv4Inet> {
++    if subnet.network_length() != 24 {
++        return None;
++    }
++    let first = u32::from(subnet.first_address());
++    let preferred = peer_id % 253;
++    (0..253).find_map(|step| {
++        let host = 2 + (preferred + step) % 253;
++        let ip = Ipv4Inet::new(Ipv4Addr::from(first + host), 24).ok()?;
++        (!used.contains(&ip)).then_some(ip)
++    })
++}
++
++#[cfg(test)]
++mod internet_dhcp_tests {
++    use super::*;
++    use std::collections::HashSet;
++
++    #[test]
++    fn reserves_host_and_wraps_past_occupied_addresses() {
++        let subnet = "10.42.19.0/24".parse().unwrap();
++        let mut used = HashSet::new();
++        assert_eq!(internet_guest_ipv4(subnet, 0, &used), "10.42.19.2/24".parse().ok());
++        assert_eq!(internet_guest_ipv4(subnet, 252, &used), "10.42.19.254/24".parse().ok());
++        used.insert("10.42.19.254/24".parse().unwrap());
++        used.insert("10.42.19.2/24".parse().unwrap());
++        assert_eq!(internet_guest_ipv4(subnet, 252, &used), "10.42.19.3/24".parse().ok());
++        let all_guests = (2..255).map(|last| Ipv4Inet::new(Ipv4Addr::new(10, 42, 19, last), 24).unwrap()).collect();
++        assert_eq!(internet_guest_ipv4(subnet, u32::MAX, &all_guests), None);
 +    }
 +}
 --- a/easytier/src/instance/mod.rs

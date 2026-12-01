@@ -21,11 +21,7 @@ address range. Create a new network with a nonoverlapping private /24 in connect
 settings and have every member migrate to the new invitation. Disconnect before
 changing another VPN's route configuration. Old members can still use the old group.
 
-**Connected but no friends.** Connected means the local adapter is ready, not
-that a friend or game is reachable. Check that the friend is connected, the shared
-endpoint is online and its selected TCP/UDP port is allowed. Manual LAN host endpoints use
-11010. A machine's physical IP can change; edit the endpoint and redistribute an
-invitation if it does. Blank latency is unavailable evidence, not zero latency.
+**Ready for friends, but the device list is empty.** The host has a virtual adapter and can share its invitation. The guest shows **Waiting for the host** until it sees a reachable peer with a distinct virtual address. In LAN/custom mode, verify the guest can reach the configured endpoint. Manual LAN host endpoints use port 11010. If a LAN host's physical IP changes, edit the endpoint and send an updated invitation.
 
 **A game/app cannot connect.** Start the host application after QuickLAN connects.
 Use its current virtual IP and the documented application port. Peer details →

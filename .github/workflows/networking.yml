@@ -184,6 +184,8 @@ jobs:
           - {peer: windows, role: guest, runner: windows-2022}
           - {peer: mac, role: host, runner: ubuntu-24.04}
           - {peer: mac, role: guest, runner: macos-15}
+          - {peer: windows-mac, role: host, runner: macos-15}
+          - {peer: windows-mac, role: guest, runner: windows-2022}
     env:
       GH_TOKEN: ${{ github.token }}
       PAIR: ${{ matrix.peer }}-${{ github.run_attempt }}
@@ -219,7 +221,12 @@ jobs:
           umask 077
           python scripts/await-pair-artifact.py recipient
           (sudo --preserve-env=CI pair/internet_pair "$PAIR_ENGINE" host && touch pair/host-ok) > pair/host.log 2>&1 </dev/null &
-          for attempt in {1..100}; do [ -s pair/invite ] && break; sleep 1; done
+          host_pid=$!
+          for attempt in {1..100}; do
+            [ -s pair/invite ] && break
+            if ! kill -0 "$host_pid" 2>/dev/null; then cat pair/host.log; exit 1; fi
+            sleep 1
+          done
           set -o pipefail
           sudo cat pair/invite | openssl cms -encrypt -binary -aes256 -outform DER -out pair/ticket.der pair/recipient.pem
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

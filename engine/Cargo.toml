@@ -12,6 +12,7 @@ description = "QuickLAN's separate EasyTier networking process, without manageme
 lab = []
 
 [dependencies]
+async-trait = "=0.1.92"
 iroh = { version = "=1.5.0", default-features = false, features = ["tls-ring"] }
 easytier = { path = "../.cache/quicklan-easytier/easytier", default-features = false, features = ["tun", "aes-gcm", "quicklan"] }
 quicklan-ipc = { path = "../crates/quicklan-ipc" }

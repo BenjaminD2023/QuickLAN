@@ -15,6 +15,7 @@ p = argparse.ArgumentParser()
 p.add_argument('mode', choices=['server', 'client', 'latency'])
 p.add_argument('--address', required=True, help='Actual assigned IPv4 address of the server')
 p.add_argument('--port', type=int, default=39191)
+p.add_argument('--rtt-timeout-ms', type=int, choices=range(100, 3001), metavar='100..3000', default=500)
 p.add_argument('--seconds', type=int, default=60, help='Bounded server lifetime, at most 300 seconds')
 p.add_argument('--loopback-lab', action='store_true', help='Explicitly permit localhost for testing this probe, not overlay evidence')
 a = p.parse_args()
@@ -26,7 +27,7 @@ if ip.version != 4 or not allowed or not 1024 <= a.port <= 65535 or not 1 <= a.s
 endpoint = (str(ip), a.port)
 if a.mode == 'latency':
     count = 40
-    timeout_s = 0.5
+    timeout_s = a.rtt_timeout_ms / 1000
     samples = []
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.connect(endpoint)

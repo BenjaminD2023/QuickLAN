@@ -82,7 +82,9 @@ async function checkAndroid(device, hostIp) {
     .waitFor({ timeout: 120000 });
   await page.getByRole("button", { name: /Linux host/ }).waitFor();
   const guestIp = (await page.locator(".virtual-ip").innerText()).trim();
-  assert(isIPv4(guestIp) && guestIp !== hostIp);
+  assert(
+    isIPv4(guestIp) && guestIp.startsWith("10.245.173.") && guestIp !== hostIp,
+  );
   const addresses = () =>
     device.shell("ip -o -4 addr show").then((buf) => buf.toString());
   assert(
@@ -180,8 +182,10 @@ async function main() {
       "state",
       "Linux TUN setup failed: " + state?.code,
     );
-    assert(
-      isIPv4(state.virtual_ip) && state.virtual_ip.startsWith("10.245.173."),
+    assert.equal(
+      state.virtual_ip,
+      "10.245.173.1",
+      "Unexpected Internet host address",
     );
     heartbeat = setInterval(
       () => send({ operation: "status", protocol: 1 }),

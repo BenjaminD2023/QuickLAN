@@ -94,9 +94,27 @@ fn exercise(runtime: &mut DesktopRuntime, invitation: &Invitation, host: bool) -
         state.refresh(runtime)?;
         thread::sleep(Duration::from_millis(200));
     }
-    let local = state
+    state
         .local
         .ok_or("no OS virtual address from installed helper")?;
+    if host {
+        write_invite(invitation)?;
+        println!("Installed host helper is ready for the other runner.");
+    }
+    let deadline = Instant::now() + Duration::from_secs(if host { 300 } else { 120 });
+    let (local, friend, path) = loop {
+        state.refresh(runtime)?;
+        if let (Some(local), Some((friend, path))) = (state.local, state.friend) {
+            if local != friend {
+                break (local, friend, path);
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err("no route to a distinct remote virtual IP".into());
+        }
+        thread::sleep(Duration::from_millis(200));
+    };
+    println!("Installed helper assigned {local}; remote {friend}; initial path {path:?}.");
     let completion = Sha256::new()
         .chain_update(b"QuickLAN installed test completion")
         .chain_update(invitation.credential.expose().as_bytes())
@@ -110,8 +128,6 @@ fn exercise(runtime: &mut DesktopRuntime, invitation: &Invitation, host: bool) -
                 .stdout(Stdio::null())
                 .spawn()?,
         );
-        write_invite(invitation)?;
-        println!("Installed host helper is ready at {local}.");
         let started = Instant::now();
         while started.elapsed() < Duration::from_secs(300) {
             state.refresh(runtime)?;
@@ -141,24 +157,23 @@ fn exercise(runtime: &mut DesktopRuntime, invitation: &Invitation, host: bool) -
         }
         Err("timed out waiting for the other runner to complete its virtual-IP checks".into())
     } else {
-        let started = Instant::now();
-        while state.friend.is_none() && started.elapsed() < Duration::from_secs(120) {
-            state.refresh(runtime)?;
-            thread::sleep(Duration::from_millis(200));
+        // Both drivers start when their route appears. The Linux application can
+        // take another moment to bind after the guest first sees the route.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let check = probe("client", friend).output()?;
+            if check.status.success() {
+                print!("{}", String::from_utf8(check.stdout)?);
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err("TCP/UDP payload check failed".into());
+            }
+            thread::sleep(Duration::from_millis(250));
         }
-        let (friend, path) = state
-            .friend
-            .ok_or("no reachable peer reported by installed helper")?;
-        if friend == local {
-            return Err("duplicate virtual address".into());
-        }
-        println!(
-            "Installed guest helper assigned {local}; remote {friend}; initial path {path:?}."
-        );
-        if !probe("client", friend).status()?.success() {
-            return Err("TCP/UDP payload check failed".into());
-        }
-        let measured = probe("latency", friend).output()?;
+        let measured = probe("latency", friend)
+            .args(["--rtt-timeout-ms", "2000"])
+            .output()?;
         if !measured.status.success() {
             return Err("no successful virtual-IP RTT samples".into());
         }
