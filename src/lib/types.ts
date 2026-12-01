@@ -46,6 +46,7 @@ export interface Connection {
   error: string | null;
 }
 export interface AppView {
+  active_internet_guest: boolean;
   saved: { networks: SavedNetwork[]; preferences: Preferences };
   connection: Connection;
   helper: {
@@ -71,6 +72,7 @@ export interface Diagnostics {
   exclusion_notice: string;
 }
 export const emptyView: AppView = {
+  active_internet_guest: false,
   saved: {
     networks: [],
     preferences: {

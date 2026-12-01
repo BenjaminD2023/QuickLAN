@@ -17,7 +17,8 @@ sudo --preserve-env=CI target/debug/examples/engine_smoke "$helper" --installed
 dbus-run-session -- bash -eu -c '
   export XDG_DATA_HOME="$RUNNER_TEMP/quicklan-keyring/data"
   mkdir -p "$XDG_DATA_HOME"
-  printf %s "disposable-ci-keyring" | gnome-keyring-daemon --unlock --components=secrets
+  printf %s "disposable-ci-keyring" | gnome-keyring-daemon --unlock
+  gnome-keyring-daemon --start --components=secrets
   cargo test -p quicklan-core --features os-vault --locked native_credential_round_trip -- --ignored
 '
 # Launch as the runner user and require a mapped QuickLAN window. Keep root

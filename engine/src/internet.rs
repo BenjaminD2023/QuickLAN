@@ -11,8 +11,8 @@ use easytier::{
     },
 };
 use iroh::{
-    Endpoint, EndpointId, SecretKey,
-    endpoint::{Connection, RecvStream, SendStream, Stopped, presets},
+    Endpoint, EndpointAddr, EndpointId, SecretKey,
+    endpoint::{Builder, Connection, QuicTransportConfig, RecvStream, SendStream, presets},
 };
 use quicklan_core::{
     adapter::PeerPath,
@@ -51,15 +51,33 @@ impl MeshTransport {
         if host.to_string() != host_id {
             return Err(Error::InvalidEndpoint);
         }
-        let mut builder = Endpoint::builder(presets::N0);
+        Self::bind(
+            host_key,
+            host.into(),
+            manager,
+            Endpoint::builder(presets::N0),
+        )
+        .await
+    }
+
+    pub(super) async fn bind(
+        host_key: Option<&[u8; 32]>,
+        host: EndpointAddr,
+        manager: Arc<PeerManager>,
+        mut builder: Builder,
+    ) -> Result<Self> {
         if let Some(bytes) = host_key {
             let key = SecretKey::from_bytes(bytes);
-            if key.public() != host {
+            if key.public() != host.id {
                 return Err(Error::Unauthorized);
             }
             builder = builder.secret_key(key).alpns(vec![ALPN.to_vec()]);
         }
-        let endpoint = timeout(HANDSHAKE, builder.bind())
+        let streams = QuicTransportConfig::builder()
+            .max_concurrent_bidi_streams(u8::from(host_key.is_some()).into())
+            .max_concurrent_uni_streams(0u8.into())
+            .build();
+        let endpoint = timeout(HANDSHAKE, builder.transport_config(streams).bind())
             .await
             .map_err(|_| Error::CoreFailed)?
             .map_err(|_| Error::CoreFailed)?;
@@ -138,14 +156,15 @@ async fn serve(ep: Endpoint, manager: Arc<PeerManager>, links: Connections) {
     }
 }
 
-async fn dial(ep: Endpoint, host: EndpointId, manager: Arc<PeerManager>, links: Connections) {
+async fn dial(ep: Endpoint, host: EndpointAddr, manager: Arc<PeerManager>, links: Connections) {
     let mut retry = Duration::from_secs(1);
     loop {
-        if let Ok(Ok(conn)) = timeout(Duration::from_secs(30), ep.connect(host, ALPN)).await {
+        if let Ok(Ok(conn)) = timeout(Duration::from_secs(30), ep.connect(host.clone(), ALPN)).await
+        {
             let handshake = async {
                 let streams = conn.open_bi().await.ok()?;
                 let stopped = streams.0.stopped();
-                let tunnel = stream_tunnel(ep.id(), host, streams);
+                let tunnel = stream_tunnel(ep.id(), host.id, streams);
                 manager.add_client_tunnel(tunnel, true).await.ok()?;
                 Some(stopped)
             };
@@ -160,7 +179,7 @@ async fn dial(ep: Endpoint, host: EndpointId, manager: Arc<PeerManager>, links: 
     }
 }
 
-async fn track(conn: &Connection, links: &Connections, stopped: Stopped) {
+async fn track(conn: &Connection, links: &Connections, stopped: impl std::future::Future) {
     let id = conn.remote_id().to_string();
     if let Ok(mut links) = links.lock() {
         links.insert(id.clone(), conn.clone());

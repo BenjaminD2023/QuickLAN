@@ -13,6 +13,13 @@ pub struct ElevatedChild {
     _held_files: Vec<std::fs::File>,
 }
 impl ElevatedChild {
+    #[cfg(target_os = "linux")]
+    pub fn cancel_authorization(&self) {
+        // Until it runs the authorized command, pkexec retains our real UID.
+        // If exec already won the race, closing the listener stops the helper.
+        let _ = self.process.borrow_mut().kill();
+    }
+
     pub fn wait(&self, timeout: Duration) -> bool {
         #[cfg(target_os = "linux")]
         {

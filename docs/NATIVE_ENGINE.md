@@ -1,6 +1,6 @@
 # Native networking implementation
 
-QuickLAN 0.2.0 uses a separate `quicklan-engine`
+QuickLAN desktop uses a separate `quicklan-engine`
 process using the pinned EasyTier 2.6.4 library with the reviewed patch in
 `upstream/quicklan.patch`. This document describes the implementation under test;
 it does not change the older `v0.1.0-engineering.1` draft's disabled networking.
@@ -32,14 +32,17 @@ Packets outside that scope, IPv6 and broadcasts are rejected before TUN delivery
 and outbound encryption. No exit node, subnet proxy, userspace IP proxy, DNS
 server, UPnP mapping or automatic broad firewall exception starts. Windows does
 not switch the network's firewall profile. Existing routes are read before
-adapter creation and overlapping networks are rejected, including split-default
-VPN routes. Live state checks that the owned adapter still has its assigned IP.
+adapter creation and overlapping networks are rejected, apart from broad Internet capture routes that can coexist with the overlay. Live state checks that the owned adapter still has its assigned IP.
 
 Manual mode has no implicit public node, STUN service, external-IP lookup or DNS
-fallback. Explicit IP endpoints are required. Named endpoints in assisted mode
+fallback. Members configure a reachable IP endpoint for manual setup. Named endpoints in assisted mode
 use the OS resolver only; its configured DNS servers remain the user's choice.
-Assisted mode can use an explicitly selected compatible shared node; public
-services are not bundled or assumed available. Secure Mode must be enabled on
+For **Over the internet**, the native engine opens an iroh endpoint using the n0
+preset. The host accepts QUIC streams addressed to its vault-held identity, and
+the guest dials the public ID from its invitation. EasyTier runs its authenticated
+stream framing inside that connection. Relay and direct path observation comes
+from the selected iroh path. The host may carry traffic between invited members.
+Assisted custom mode can use an explicitly selected compatible EasyTier shared node. Secure Mode must be enabled on
 that shared node. Names/operator labels do not authenticate an operator's key.
 Direct-only enforcement is implemented at the final packet-send decision and
 inbound relay boundaries; controlled relay-to-direct-to-unreachable migration tests pass over TCP and UDP

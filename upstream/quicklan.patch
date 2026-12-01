@@ -578,3 +578,94 @@
          TunnelScheme::Txt | TunnelScheme::Srv => {
              if url.host_str().is_none() {
                  return Err(Error::InvalidUrl(format!(
+--- a/easytier/Cargo.toml
++++ b/easytier/Cargo.toml
+@@ -178,8 +178,8 @@
+ bitflags = "2.5"
+ aes-gcm = { version = "0.10.3", optional = true }
+ openssl = { version = "0.10", optional = true, features = ["vendored"] }
+-snow = "0.10.0"
+-x25519-dalek = { version = "2.0", features = ["static_secrets"] }
++snow = "0.10.3"
++x25519-dalek = { version = "3.0", features = ["static_secrets", "getrandom"] }
+ 
+ # for cli
+ tabled = "0.16"
+@@ -216,8 +216,7 @@
+ rust-i18n = "3"
+ sys-locale = "0.3"
+ 
+-ringbuf = "0.4.5"
+-async-ringbuf = "0.3.1"
++async-ringbuf = "0.3.10"
+ 
+ service-manager = { git = "https://github.com/EasyTier/service-manager-rs.git", branch = "main" }
+ 
+@@ -334,7 +333,7 @@
+ 
+ [target.'cfg(windows)'.build-dependencies]
+ reqwest = { version = "0.12.12", features = ["blocking"] }
+-zip = "4.0.0"
++zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+ 
+ 
+ [dev-dependencies]
+--- a/easytier/src/common/config.rs
++++ b/easytier/src/common/config.rs
+@@ -493,7 +493,7 @@
+ 
+     let private_key = if user_cfg.local_private_key.is_none() {
+         // if no private key, generate random one
+-        let private = x25519_dalek::StaticSecret::random_from_rng(rand::rngs::OsRng);
++        let private = x25519_dalek::StaticSecret::random();
+         user_cfg.local_private_key = Some(BASE64_STANDARD.encode(private.clone().as_bytes()));
+         private
+     } else {
+--- a/easytier/src/peers/peer_conn.rs
++++ b/easytier/src/peers/peer_conn.rs
+@@ -1616,7 +1616,6 @@
+ pub mod tests {
+     use std::{sync::Arc, time::Duration};
+ 
+-    use rand::rngs::OsRng;
+ 
+     use super::*;
+     use crate::common::config::PeerConfig;
+@@ -1637,7 +1636,7 @@
+             global_ctx.config.set_secure_mode(None);
+         } else {
+             // generate x25519 key pair
+-            let private = x25519_dalek::StaticSecret::random_from_rng(OsRng);
++            let private = x25519_dalek::StaticSecret::random();
+             let public = x25519_dalek::PublicKey::from(&private);
+ 
+             global_ctx.config.set_secure_mode(Some(SecureModeConfig {
+@@ -2422,7 +2421,7 @@
+ 
+         // Unknown credential node (client) with random key, not in admin's trusted list
+         let c_ctx = get_mock_global_ctx();
+-        let random_private = x25519_dalek::StaticSecret::random_from_rng(OsRng);
++        let random_private = x25519_dalek::StaticSecret::random();
+         set_credential_mode_cfg(&c_ctx, "net1", &random_private);
+ 
+         let ps = Arc::new(PeerSessionStore::new());
+--- a/easytier/src/tests/three_node.rs
++++ b/easytier/src/tests/three_node.rs
+@@ -7,7 +7,7 @@
+     time::Duration,
+ };
+ 
+-use rand::{Rng, rngs::OsRng};
++use rand::Rng;
+ use tokio::{net::UdpSocket, task::JoinSet};
+ use x25519_dalek::StaticSecret;
+ 
+@@ -3895,7 +3895,7 @@
+ 
+ /// Generate SecureModeConfig with random x25519 keypair
+ pub fn generate_secure_mode_config() -> SecureModeConfig {
+-    let private = StaticSecret::random_from_rng(OsRng);
++    let private = StaticSecret::random();
+     generate_secure_mode_config_with_key(&private)
+ }
+ 

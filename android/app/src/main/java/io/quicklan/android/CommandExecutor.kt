@@ -174,6 +174,7 @@ class CommandExecutor(private val app: QuickLanApplication) {
         if (shuttingDown.get()) return false
         return try {
             val directory = app.filesDir.absolutePath
+            NativeBridge.initializeTls(app)
             val raw = NativeBridge.initialize(directory, app.platform)
             val parsed = parseEnvelope(raw)
             if (parsed.optBoolean("ok", false)) {

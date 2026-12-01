@@ -30,7 +30,7 @@
     "targets": "all",
     "category": "Utility",
     "shortDescription": "Private virtual networks with friends",
-    "longDescription": "Create a private network, share an invitation, and connect to trusted friends by virtual IP. Requires system networking permission and a reachable peer or explicitly selected compatible shared node.",
+    "longDescription": "Create a private network, share an invitation, and connect to friends by virtual IP. QuickLAN can discover internet peers and use a relay when a direct path is unavailable.",
     "copyright": "Copyright 2026 QuickLAN contributors",
     "license": "Apache-2.0",
     "resources": [

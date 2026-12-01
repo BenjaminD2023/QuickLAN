@@ -1,13 +1,8 @@
 # Troubleshooting
 
-**Getting friends onto the same network.** On the same router, choose Create →
-Host on the same Wi-Fi or LAN, select the real Wi-Fi/Ethernet address, then connect
-and share the invitation. Remote friends need a reachable IP endpoint or a
-compatible, operator-approved shared node in connection settings. A private LAN
-address is normally unreachable from the internet. There is no automatic public
-node selection, so an invitation without an endpoint cannot discover friends.
-Both ends need compatible QuickLAN protocol/core settings and the same invitation.
-Shared EasyTier nodes must enable Secure Mode. Do not disable firewalls globally.
+**“Connection unavailable” or “No reachable endpoint included.”** Install the same 0.3 release on both devices. Open the saved network on the device that will host, click **Set up connection**, choose **Over the internet**, review the public-service permission, then **Save and connect**. Approve the OS networking prompt. Copy a new invitation and ask each friend to use **Join and connect**. An invitation created before this change still contains the old settings.
+
+**Waiting for the host.** Keep the hosting device connected and awake. Check that the guest imported its latest invitation. Allow outbound access to the n0 service on both devices, or use the same-Wi-Fi option when both are on the same router. Internet mode retries the connection automatically. If the public service is unavailable, an existing reachable custom endpoint can also connect the group.
 
 **Permission refused.** The window stays unprivileged. Connect requests OS
 permission for the separate adapter-owning process. Denial leaves the network
@@ -21,14 +16,14 @@ prepare, build and stage the engine before building the desktop. There is no
 persistent service to register or repair manually.
 
 **Route conflict.** QuickLAN rejects overlapping LAN, VPN and container routes,
-including a VPN's split-default routes. It will not silently change one member's
+while allowing a more-specific overlay alongside broad internet capture routes. It will not silently change one member's
 address range. Create a new network with a nonoverlapping private /24 in connection
 settings and have every member migrate to the new invitation. Disconnect before
 changing another VPN's route configuration. Old members can still use the old group.
 
 **Connected but no friends.** Connected means the local adapter is ready, not
 that a friend or game is reachable. Check that the friend is connected, the shared
-endpoint is online and its selected TCP/UDP port is allowed. Host endpoints use
+endpoint is online and its selected TCP/UDP port is allowed. Manual LAN host endpoints use
 11010. A machine's physical IP can change; edit the endpoint and redistribute an
 invitation if it does. Blank latency is unavailable evidence, not zero latency.
 

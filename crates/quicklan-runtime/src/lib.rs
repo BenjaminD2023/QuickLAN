@@ -116,7 +116,15 @@ fn run(
                     Err(e) if e.kind() == std::io::ErrorKind::TimedOut => (),
                     Err(_) => return Err(Error::Unauthorized),
                 }
-                if child.wait(Duration::ZERO) || std::time::Instant::now() >= deadline {
+                if stop.load(Ordering::SeqCst) {
+                    child.cancel_authorization();
+                    return Ok(());
+                }
+                if child.wait(Duration::ZERO) {
+                    return Err(Error::PermissionDenied);
+                }
+                if std::time::Instant::now() >= deadline {
+                    child.cancel_authorization();
                     return Err(Error::PermissionDenied);
                 }
             }
@@ -198,6 +206,7 @@ fn run(
         let _ = reader_thread.join();
         outcome
     })();
+    drop(listener);
     // Dropping the stream also handles every error path. The engine treats EOF
     // as mandatory teardown. Never acknowledge a disconnect while it is alive.
     if !child.wait(Duration::from_secs(20)) {

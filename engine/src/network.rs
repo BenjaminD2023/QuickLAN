@@ -298,17 +298,18 @@ impl NetworkSession {
                 .into_iter()
                 .filter(|c| !c.is_closed)
                 .collect::<Vec<_>>();
-            // Use EasyTier’s primary session for the reported hop. Multiple
-            // transports can coexist while a connection moves to a direct path.
-            let connection = live.iter().min_by_key(|c| {
-                c.stats.as_ref().map_or(u64::MAX, |s| {
-                    if s.latency_us == 0 {
-                        u64::MAX
-                    } else {
-                        s.latency_us as u64
-                    }
-                })
-            });
+            // Read the same cached connection ID that EasyTier uses for sending.
+            // Between selections, a lone live tunnel is unambiguous.
+            let selected_id = map
+                .get_peer_default_conn_id(route.peer_id)
+                .await
+                .map(|id| id.to_string());
+            let connection = match live.as_slice() {
+                [only] => Some(only),
+                several => several
+                    .iter()
+                    .find(|c| selected_id.as_deref() == Some(c.conn_id.as_str())),
+            };
             let latency_ms = connection
                 .and_then(|c| c.stats.as_ref())
                 .filter(|s| s.latency_us > 0)
@@ -338,6 +339,8 @@ impl NetworkSession {
                         .unwrap_or(PeerPath::Unknown),
                     _ => PeerPath::Direct,
                 }
+            } else if !live.is_empty() {
+                PeerPath::Unknown
             } else if relay_live && !self.direct_only {
                 PeerPath::Relayed
             } else {

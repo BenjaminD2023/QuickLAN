@@ -1,18 +1,11 @@
 # Native preview releases
 
-Published desktop: [QuickLAN 0.2.1 native networking preview](https://github.com/BenjaminD2023/QuickLAN/releases/tag/v0.2.1-preview.1).
-Android and route-coexistence changes ship as 0.2.2 prerelease assets. 0.2.1
-desktop checksums remain in [publication evidence](evidence/github-release-021.json).
-
-Source: https://github.com/BenjaminD2023/QuickLAN. Version 0.2.2 packages include
-the production networking helper on desktop and an in-process Android engine;
-0.1.0 engineering draft binaries remain historical and cannot connect. Use a
-prerelease channel until ordinary-user, physical-device and signing acceptance
-is complete. Public upload of unsigned previews does not imply a signed public
-beta, Play Store listing, or production readiness.
-
-The 0.2.1 release also verifies explicit firewall transitions and restores the
-CI machine’s original firewall settings; see [firewall controls](FIREWALL.md).
+QuickLAN 0.3 targets Windows x64, Apple Silicon and Intel Macs, Ubuntu x64, and
+64-bit Android. Desktop packages include their native networking helper. Android
+loads the engine inside its VPN service. The release notes must identify which
+device pairs, adapters and public or private paths actually passed at that commit.
+Use a GitHub prerelease for builds with ad-hoc Mac signing, an unsigned Windows
+installer and a sideload-only Android signature.
 
 ## Build and verify
 
@@ -36,7 +29,7 @@ npm run tauri -- build --bundles nsis -- --locked
 ```
 
 Output is under `src-tauri/target/release/bundle/`. Never stage a `lab` build.
-Regenerate both metadata inventories and audit all three Cargo lockfiles plus
+Regenerate the desktop, engine and Android metadata inventories and audit all four Cargo lockfiles plus
 npm. Preserve the official Wintun and WebView2 resources/notices. The helper's
 macOS signature is applied before its digest is embedded in the desktop.
 
@@ -50,7 +43,7 @@ Install JDK 17, Android SDK `platforms;android-35`, `build-tools;35.0.0` and
 rustup target add aarch64-linux-android x86_64-linux-android
 npm ci
 npm run android:build
-adb install -r artifacts/android/QuickLAN-0.2.2-android-debug.apk
+adb install -r artifacts/android/QuickLAN-0.3.0-android-debug.apk
 ```
 
 The script builds the actual JNI engine, stages the shared frontend and notices,
@@ -79,7 +72,7 @@ From a reviewed clean commit, with the pinned source already prepared:
 
 ```
 cargo vendor --manifest-path engine/Cargo.toml --sync android/native/Cargo.toml --locked .cache/engine-vendor > .cache/engine-vendor-config.toml
-python3 scripts/package-source.py --output artifacts/QuickLAN-0.2.2-corresponding-source.tar.gz --check-build
+python3 scripts/package-source.py --output artifacts/QuickLAN-0.3.0-corresponding-source.tar.gz --check-build
 ```
 
 The script exports tracked source at HEAD, the exact patched EasyTier tree,
@@ -94,7 +87,7 @@ APK releases; the combined Android application is GPL-3.0-only.
 
 Download artifacts only from the passing reviewed commit. Keep:
 
-- `QuickLAN_0.2.1_aarch64.dmg`, `QuickLAN_0.2.1_x64.dmg` and `QuickLAN_0.2.1_x64-setup.exe`.
+- The ARM and Intel DMGs, Windows x64 setup EXE, Ubuntu amd64 DEB and 64-bit Android APK from the same source revision.
 - Matching corresponding source, notices, SBOMs, verification records and per-target BUILD metadata.
 - SHA256SUMS covering the actual release assets.
 

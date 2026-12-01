@@ -602,3 +602,73 @@ fn internet_invitation_shares_only_public_host_identity() {
     assert!(guest.view().saved.host_keys.is_empty());
     assert!(store.get_secret(host_ref).is_err());
 }
+
+#[test]
+fn internet_guest_waits_for_live_peer_and_reconnects_when_host_leaves() {
+    use quicklan_core::{
+        adapter::{Peer, PeerPath},
+        model::{Bootstrap, INTERNET_HOST, INTERNET_OPERATOR},
+        runtime::RuntimeEvent,
+    };
+    let host_events = RuntimeFixture::default();
+    let guest_events = RuntimeFixture::default();
+    let mut host = App::new(TestStore::default())
+        .unwrap()
+        .with_runtime(Box::new(host_events.clone()));
+    let mut guest = App::new(TestStore::default())
+        .unwrap()
+        .with_runtime(Box::new(guest_events.clone()));
+    let network = host
+        .create(
+            "Internet".into(),
+            "10.77.88.0/24".into(),
+            Policy::Assisted,
+            vec![Bootstrap {
+                endpoint: INTERNET_HOST.into(),
+                operator: INTERNET_OPERATOR.into(),
+            }],
+            true,
+        )
+        .unwrap();
+    let preview = guest
+        .preview(&host.invitation(&network.id).unwrap())
+        .unwrap();
+    guest.accept(&preview.ticket, true, true).unwrap();
+    let state = |peers| RuntimeEvent::State {
+        virtual_ip: Some("10.77.88.2".into()),
+        peers,
+    };
+    let host_peer = |path| Peer {
+        id: "12".into(),
+        nickname: "Host".into(),
+        virtual_ip: Some("10.77.88.1".into()),
+        path,
+        latency_ms: None,
+        identity_verified: false,
+    };
+    host.connect(&network.id).unwrap();
+    host_events
+        .0
+        .lock()
+        .unwrap()
+        .extend([RuntimeEvent::Joining, state(vec![])]);
+    host.refresh().unwrap();
+    assert!(!host.view().active_internet_guest);
+    assert_eq!(host.view().connection.phase, Phase::Connected);
+    guest.connect(&network.id).unwrap();
+    assert!(guest.view().active_internet_guest);
+    guest_events.0.lock().unwrap().push(RuntimeEvent::Joining);
+    for (peers, phase) in [
+        (vec![], Phase::Joining),
+        (vec![host_peer(PeerPath::Unreachable)], Phase::Joining),
+        (vec![host_peer(PeerPath::Relayed)], Phase::Connected),
+        (vec![], Phase::Reconnecting),
+        (vec![host_peer(PeerPath::Direct)], Phase::Connected),
+    ] {
+        guest_events.0.lock().unwrap().push(state(peers));
+        guest.refresh().unwrap();
+        assert_eq!(guest.view().connection.phase, phase);
+    }
+    guest.disconnect().unwrap();
+    assert!(!guest.view().active_internet_guest);
+}

@@ -6,6 +6,8 @@ export default tseslint.config(
   {
     ignores: [
       "dist/**",
+      "android/app/src/main/assets/**",
+      "android/**/build/**",
       "node_modules/**",
       "src-tauri/**",
       ".cache/**",

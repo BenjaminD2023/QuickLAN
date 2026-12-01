@@ -5,7 +5,7 @@ Desktop:
 Unprivileged React/Tauri window
   -> allowlisted, typed Tauri commands
   -> Rust App<OsStore>: validation, invitations, state, diagnostics
-     -> Keychain / Windows Credential Manager + atomic private metadata
+     -> Keychain / Windows Credential Manager / Linux Secret Service + atomic private metadata
      -> DesktopRuntime worker: engine digest, OS elevation, lifecycle
         -> kernel-authenticated Unix socket / Windows named pipe
         -> separate elevated quicklan-engine (GPL-3.0-only)
@@ -20,6 +20,13 @@ Trusted WebView (appassets.androidplatform.net)
 ```
 
 The desktop and networking engine are separate processes and license boundaries. The stock EasyTier management TCP service is never started. Credentials use bounded framed IPC, not arguments or config files. Both ends authenticate peer process IDs through kernel APIs. The Mac launcher stages a hash-verified root-owned copy; Windows holds replacement-denying handles to the executable, driver and their directory ancestry. See [NATIVE_ENGINE.md](NATIVE_ENGINE.md).
+
+For Internet hosting, the core generates a separate random iroh endpoint key.
+Private metadata points to this key in the vault. Invitations include the host's
+public ID and a group credential. After explicit consent the native transport
+dials that ID using the n0 preset. The hosting engine accepts streams and passes
+them directly to EasyTier's secure membership handshake. Manual and direct-only
+modes never instantiate this transport.
 
 One active network is enforced by the runtime worker and single-instance desktop plugin. Lifecycle generations reject stale state. Disconnect waits for actual engine termination before another start; a stuck old engine keeps the application busy. Heartbeat loss or controller EOF closes the adapter. Mac utun and Linux TUN vanish when their handles close; Windows explicitly deletes its owned adapter. No persistent system service or startup registration is installed. Reinstalling replaces the bundled helper; there is no separate service repair database.
 

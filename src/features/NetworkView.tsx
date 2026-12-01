@@ -75,6 +75,23 @@ export function NetworkView({
   const active = !["disconnected", "failed"].includes(phase);
   const peers = connection?.peers ?? [];
   const ip = connection?.virtual_ip;
+  const waitingForHost =
+    current &&
+    view.active_internet_guest &&
+    (phase === "joining" || phase === "reconnecting");
+  const hostingAlone =
+    usesInternet(network.bootstrap) &&
+    phase === "connected" &&
+    !view.active_internet_guest &&
+    !peers.some(
+      (peer) =>
+        peer.virtual_ip && peer.path !== "unreachable" && peer.path !== "local",
+    );
+  const status = waitingForHost
+    ? "waitingForHost"
+    : hostingAlone
+      ? "readyForFriends"
+      : phase;
   return (
     <section className="network-view">
       <header className="page-header">
@@ -82,7 +99,7 @@ export function NetworkView({
           <h1>{network.label}</h1>
           <div className={`connection-status ${phase}`} aria-live="polite">
             <span />
-            {t(phase)}
+            {t(status)}
           </div>
         </div>
         <div className="header-actions">
@@ -140,7 +157,15 @@ export function NetworkView({
           {peers.length === 0 ? (
             <div className="empty-peers">
               <strong>{t("noDevices")}</strong>
-              <p>{t(ip ? "waitingForFriends" : "noDevicesHint")}</p>
+              <p>
+                {t(
+                  waitingForHost
+                    ? "waitingForHostHint"
+                    : ip
+                      ? "waitingForFriends"
+                      : "noDevicesHint",
+                )}
+              </p>
             </div>
           ) : (
             <ul className="peer-list">
@@ -161,6 +186,9 @@ export function NetworkView({
           )}
         </div>
       </div>
+      {waitingForHost && peers.length > 0 && (
+        <Notice>{t("waitingForHostHint")}</Notice>
+      )}
       <button className="policy-row" onClick={onPolicy}>
         <Shield />
         <span>

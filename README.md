@@ -1,24 +1,27 @@
 # QuickLAN
 
-[Download 0.2.1 for Windows and Mac](https://github.com/BenjaminD2023/QuickLAN/releases/tag/v0.2.1-preview.1). Android 0.2.2 preview APK is on the latest prerelease.
+QuickLAN creates a private virtual network for friends. Create a network, send an invitation privately, and use your friend's virtual IP in a game or application that supports direct IP connections.
 
-Private virtual networks with friends. Create a network, share an invitation, and connect to a game or application by virtual IP. QuickLAN uses Tauri, React and Rust with a separately packaged, modified EasyTier 2.6.4 engine on desktop. Android links the same engine in-process through JNI. It requires no account, paid API or project-operated server. QuickLAN is independent of EasyTier.
+[Download installers and release notes](https://github.com/BenjaminD2023/QuickLAN/releases) · [Feature status](docs/FEATURES.md) · [Test evidence](docs/TEST_MATRIX.md)
 
-**0.2.2 native preview:** real networking is implemented on Windows, macOS and Android. Native CI creates and removes actual adapters on Windows x64, Apple Silicon and Intel Mac. Isolated Linux stacks exchange real TCP and UDP through QuickLAN virtual IPs. Two Android 15 emulators exchanged real overlay TCP/UDP, including forced-relay and direct-only isolation. Physical Windows/Mac/phone pairs, arbitrary internet NAT traversal, ordinary-user permission dialogs, Play signing and minimum OS versions remain unverified. This is not a production-ready or signed public beta. Automatic internet discovery is unfinished; a compatible permitted discovery/relay service is still required for a Radmin-style internet experience.
+## Connect with friends in 0.3
 
-[GitHub releases](https://github.com/BenjaminD2023/QuickLAN/releases) · [Feature status](docs/FEATURES.md) · [Test evidence](docs/TEST_MATRIX.md)
+1. Install the same 0.3 release on both devices. Choose the Windows x64 EXE, the DMG matching your Mac's processor, the Ubuntu x64 DEB, or the 64-bit Android APK.
+2. On the device that will host, choose **Create network** and **Over the internet**. Enter a name, review the n0 public-service permission, and create the network. Approve your operating system's networking prompt. Keep QuickLAN connected on this device.
+3. Select **Invite** and send the invitation privately. On the other device, open **Join network**, paste the invitation, review it and choose **Join and connect**. This mode handles discovery and encrypted relay fallback automatically.
+4. When the host appears in **Devices**, copy its virtual IP into the game's direct-connect screen. Start the host application on that address and allow its port through the host firewall if required. A peer's path and measured latency appear in its details when available.
 
-## Connect with friends
+**Upgrading an existing network.** If you see “Connection unavailable” with “Manual endpoints,” open the network on the device you want to host it, select **Set up connection**, choose **Over the internet**, review the permission, then **Save and connect**. Share a fresh invitation. Friends on 0.3 can import it to update their saved network.
 
-1. Install the package for your architecture. The networking engine is included; end users need no Rust, Node or separate core installation.
-2. Create a network. For friends on the same router, use **Host on the same Wi-Fi or LAN** and choose your Wi-Fi/Ethernet address. For remote friends, open connection settings and enter an endpoint they can reach, or an explicitly selected compatible shared node with permission from its operator.
-3. Connect and approve the operating system's networking permission request. Keep the host connected while friends join.
-4. Copy the invitation and share it privately. Friends preview it and choose **Join and connect**. Copy the host's **virtual** IP into the game's direct-connect screen.
-5. Use peer details to check an explicitly selected TCP application port. Preferences → System firewall can explicitly disable or enable the built-in firewall with administrator authorization. This applies to the whole computer and persists after QuickLAN quits; use Enable firewall to turn protection back on. Application-specific rules can also be configured in the OS.
+**On the same router.** Choose **On the same Wi-Fi or LAN** on the host and select its Wi-Fi or Ethernet address. Local-only mode works without the n0 service. Advanced users can specify an operator-approved endpoint in **Custom connection**. [Troubleshooting](docs/TROUBLESHOOTING.md) · [Custom node setup](docs/NODE_SETUP.md)
 
-See [firewall controls](docs/FIREWALL.md) for scope, verification and managed-policy behavior.
+## Internet connections and latency
 
-An invitation alone cannot find arbitrary remote computers behind NAT. No public discovery/relay service is built in. Local interface choices can include VPN/container addresses; choose an address reachable by your friends. Changing routers or local addresses may require editing connection settings and sharing a fresh invitation. [Troubleshooting](docs/TROUBLESHOOTING.md) explains setup and failure states. [Optional node setup](docs/NODE_SETUP.md) covers existing host hardware and operator responsibilities. Automatic internet discovery remains unfinished; see [the investigation](docs/investigations/easy-connect.md).
+The hosting device keeps a private endpoint key in its OS credential store. Its public endpoint ID travels in the invitation along with the separate group membership credential. QuickLAN uses iroh to reach the host, then authenticates group membership with EasyTier. It can establish a direct UDP path or carry encrypted traffic through a public n0 relay. The hosting device can forward packets between members of its group. It must stay connected while friends rely on it.
+
+The n0 service can observe endpoint IDs, internet addresses, timing and traffic volume. Its public infrastructure is rate-limited. Distance, Wi-Fi quality, congestion, routing and relay location affect round-trip time. Check the measured latency to the device hosting your game. A stable sub-50 or sub-100 ms connection depends on both devices' networks. [n0 service terms and limits](https://www.iroh.computer/services/hosting)
+
+QuickLAN uses Tauri, React and Rust with a separately packaged, modified EasyTier 2.6.4 engine on desktop. Android links the engine in-process through JNI. Users need no account or subscription. QuickLAN is independent of EasyTier.
 
 ## Develop and package
 
@@ -32,7 +35,7 @@ npm ci
 npm run desktop:dev
 ```
 
-To package on a native Mac use `npm run tauri -- build --bundles app,dmg -- --locked`; on Windows use `npm run tauri -- build --bundles nsis -- --locked`. Output: `src-tauri/target/release/bundle/`. macOS helper and app are ad-hoc signed for integrity only; Windows app/installer are unsigned. No Developer ID, Authenticode or notarization credentials are configured.
+To package on a native Mac use `npm run tauri -- build --bundles app,dmg -- --locked`; on Windows use `npm run tauri -- build --bundles nsis -- --locked`, and on Ubuntu use `npm run tauri -- build --bundles deb -- --locked`. Output: `src-tauri/target/release/bundle/`. macOS helper and app are ad-hoc signed for integrity only; Windows app/installer are unsigned. No Developer ID, Authenticode or notarization credentials are configured.
 
 Android APK (JDK 17, Android SDK 35, NDK 27.2.12479018, Rust Android targets):
 
@@ -40,7 +43,7 @@ Android APK (JDK 17, Android SDK 35, NDK 27.2.12479018, Rust Android targets):
 rustup target add aarch64-linux-android x86_64-linux-android
 npm ci
 npm run android:build
-adb install -r artifacts/android/QuickLAN-0.2.2-android-debug.apk
+adb install -r artifacts/android/QuickLAN-0.3.0-android-debug.apk
 ```
 
 ```sh

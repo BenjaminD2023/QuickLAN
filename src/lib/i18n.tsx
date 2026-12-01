@@ -127,7 +127,7 @@ export const en = {
   pasteTitle: "Paste an invitation",
   pasteLabel: "Invitation token",
   pasteHint:
-    "Paste a QuickLAN invitation from someone you trust. Nothing connects until you choose Connect.",
+    "Paste an invitation from someone you trust. You can review its connection settings before joining.",
   review: "Review invitation",
   reviewTitle: "Review invitation",
   saveNetwork: "Save network",
@@ -248,15 +248,19 @@ export const en = {
   lanMode: "On the same Wi-Fi or LAN",
   customMode: "Custom connection",
   internetHostHint:
-    "Keep QuickLAN connected on this device while friends join. Share an invitation after you connect.",
+    "Keep QuickLAN connected on this device while friends use the network. Share an invitation after you connect.",
   internetJoinHint:
-    "Keep the host online while joining. QuickLAN will look up the host using the invitation.",
+    "The host must stay connected while you use this network. QuickLAN finds the host using the invitation.",
   internetConsent:
     "Allow n0 to help devices find each other and relay encrypted traffic when needed. The public service can see endpoint IDs, IP addresses, timing and traffic volume. Availability and speed can vary.",
   internetDetails: "Automatic internet connection",
   below50: "Below 50 ms",
   below100: "50–100 ms",
   above100: "Above 100 ms",
+  readyForFriends: "Ready for friends",
+  waitingForHost: "Waiting for the host",
+  waitingForHostHint:
+    "Ask the host to open QuickLAN and connect to this network. QuickLAN retries automatically. If the host changed connection settings, ask for a new invitation.",
   setupNeeded: "Finish connection setup",
   setupConnection: "Set up connection",
   connectionFailed: "Connection could not start",
@@ -375,7 +379,7 @@ const zh: Record<TextKey, string> = {
   working: "处理中…",
   pasteTitle: "粘贴邀请",
   pasteLabel: "邀请令牌",
-  pasteHint: "粘贴可信朋友发送的 QuickLAN 邀请。点击“连接”前不会组网。",
+  pasteHint: "粘贴可信朋友发送的邀请。加入前可以查看连接设置。",
   review: "查看邀请",
   reviewTitle: "确认邀请",
   saveNetwork: "保存网络",
@@ -481,14 +485,20 @@ const zh: Record<TextKey, string> = {
   internetMode: "通过互联网",
   lanMode: "在同一 Wi-Fi 或局域网",
   customMode: "自定义连接",
-  internetHostHint: "朋友加入时，请让本机保持连接。连接后即可分享邀请。",
-  internetJoinHint: "加入时请保持主机在线。QuickLAN 会通过邀请查找主机。",
+  internetHostHint:
+    "朋友使用此网络期间，请让本机保持连接。连接后即可分享邀请。",
+  internetJoinHint:
+    "使用此网络期间，主机需要保持连接。QuickLAN 会通过邀请查找主机。",
   internetConsent:
     "允许 n0 协助设备相互发现，并在需要时中继加密流量。该公共服务可看到端点 ID、IP 地址、时间及流量大小。服务可用性和速度可能变化。",
   internetDetails: "自动互联网连接",
   below50: "低于 50 毫秒",
   below100: "50 至 100 毫秒",
   above100: "高于 100 毫秒",
+  readyForFriends: "已就绪，等待朋友加入",
+  waitingForHost: "正在等待主机",
+  waitingForHostHint:
+    "请让主机打开 QuickLAN 并连接到此网络。QuickLAN 会自动重试。如果主机更改了连接设置，请索取新邀请。",
   setupNeeded: "完成连接设置",
   setupConnection: "设置连接",
   connectionFailed: "无法开始连接",

@@ -1,5 +1,11 @@
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import type { AppView, SavedNetwork } from "../../src/lib/types";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const evidenceDir =
+  process.env.QUICKLAN_UI_EVIDENCE || join(tmpdir(), "quicklan-easy-ui");
 async function installTestAdapter(page: Page) {
   await page.addInitScript(() => {
     const networks: Record<string, unknown>[] = [];
@@ -183,6 +189,7 @@ test("internet host requires consent and no manual address", async ({
     .getByRole("button", { name: "Create a network", exact: true })
     .click();
   const dialog = page.getByRole("dialog");
+  await page.setViewportSize({ width: 390, height: 844 });
   await expect(page).toHaveTitle("QuickLAN");
   await expect(dialog.getByLabel("How will friends connect?")).toHaveValue(
     "internet",
@@ -193,6 +200,12 @@ test("internet host requires consent and no manual address", async ({
     dialog.getByRole("button", { name: "Create and connect" }),
   ).toBeDisabled();
   await dialog.getByRole("checkbox", { name: /Allow n0/ }).check();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await page.screenshot({
+    path: `${evidenceDir}/ui-internet-mobile.png`,
+  });
   await dialog.getByRole("button", { name: "Create and connect" }).click();
   await expect(
     page.getByRole("button", {
@@ -235,6 +248,54 @@ test("internet invitations identify n0 and require both permissions", async ({
   await expect(join).toBeEnabled();
   await join.click();
   await expect(page.getByRole("heading", { name: "Game night" })).toBeVisible();
+});
+test("an online host can wait alone while a guest gets offline-host guidance", async ({
+  page,
+}) => {
+  await page.evaluate(async () => {
+    const invoke = window.__QUICKLAN_TEST_INVOKE!;
+    const network = (await invoke("create_network", {
+      label: "Internet test",
+      policy: "assisted",
+      bootstrap: [
+        {
+          endpoint: "iroh://" + "ab".repeat(32),
+          operator: "n0 public network",
+        },
+      ],
+    })) as SavedNetwork;
+    const view = (await invoke("get_state")) as AppView;
+    view.connection = {
+      phase: "connected",
+      network_id: network.id,
+      virtual_ip: "10.73.42.1",
+      peers: [],
+      error: null,
+    };
+    view.active_internet_guest = false;
+    window.__QUICKLAN_TEST_INVOKE = async (command, args) => {
+      if (command === "get_state") return structuredClone(view);
+      if (command === "fixture_wait_for_host") {
+        view.active_internet_guest = true;
+        view.connection.phase = "reconnecting";
+        return;
+      }
+      return invoke(command, args);
+    };
+  });
+  await expect(
+    page.getByText("Ready for friends", { exact: true }),
+  ).toBeVisible();
+  await page.evaluate(() =>
+    window.__QUICKLAN_TEST_INVOKE!("fixture_wait_for_host"),
+  );
+  await expect(
+    page.getByText("Waiting for the host", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/Ask the host to open QuickLAN/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Disconnect", exact: true }),
+  ).toBeEnabled();
 });
 test("repair a saved network without an endpoint", async ({ page }) => {
   await page.evaluate(async () => {
@@ -332,7 +393,7 @@ test("create, real error presentation, invite, settings and local forget", async
     page.getByText("Connection unavailable", { exact: true }),
   ).toBeVisible();
   await page.screenshot({
-    path: `${process.env.QUICKLAN_UI_EVIDENCE || "/tmp/quicklan-easy-ui"}/ui-network.png`,
+    path: `${evidenceDir}/ui-network.png`,
   });
   await expect(
     page.getByText("No connected devices", { exact: true }),
@@ -392,7 +453,7 @@ test("join is previewed and requires trust; malformed invitations remain errors"
     page.getByRole("button", { name: "Join and connect", exact: true }),
   ).toBeDisabled();
   await page.screenshot({
-    path: `${process.env.QUICKLAN_UI_EVIDENCE || "/tmp/quicklan-easy-ui"}/ui-join.png`,
+    path: `${evidenceDir}/ui-join.png`,
   });
   await page.getByRole("checkbox").check();
   await page
@@ -407,14 +468,14 @@ test("join is previewed and requires trust; malformed invitations remain errors"
 });
 test("keyboard, dark mode, diagnostics and narrow layout", async ({ page }) => {
   await page.screenshot({
-    path: `${process.env.QUICKLAN_UI_EVIDENCE || "/tmp/quicklan-easy-ui"}/ui-empty.png`,
+    path: `${evidenceDir}/ui-empty.png`,
   });
   await page
     .getByRole("button", { name: "Create a network", exact: true })
     .click();
   await expect(page.getByLabel("Network label", { exact: true })).toBeFocused();
   await page.screenshot({
-    path: `${process.env.QUICKLAN_UI_EVIDENCE || "/tmp/quicklan-easy-ui"}/ui-create.png`,
+    path: `${evidenceDir}/ui-create.png`,
   });
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).not.toBeVisible();
@@ -425,7 +486,7 @@ test("keyboard, dark mode, diagnostics and narrow layout", async ({ page }) => {
     .click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.screenshot({
-    path: `${process.env.QUICKLAN_UI_EVIDENCE || "/tmp/quicklan-easy-ui"}/ui-dark.png`,
+    path: `${evidenceDir}/ui-dark.png`,
   });
   await page.getByRole("button", { name: "Diagnostics", exact: true }).click();
   await expect(
@@ -433,7 +494,7 @@ test("keyboard, dark mode, diagnostics and narrow layout", async ({ page }) => {
   ).toBeEnabled();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({
-    path: `${process.env.QUICKLAN_UI_EVIDENCE || "/tmp/quicklan-easy-ui"}/ui-narrow.png`,
+    path: `${evidenceDir}/ui-narrow.png`,
   });
   const overflows = await page.evaluate(
     () => document.documentElement.scrollWidth > innerWidth,
@@ -528,7 +589,7 @@ test("live peer details, explicit TCP probe and peer disappearance", async ({
   await expect(dialog.getByRole("status")).toContainText(
     "TCP connection accepted",
   );
-  await page.screenshot({ path: "/tmp/quicklan-peer-probe.png" });
+  await page.screenshot({ path: join(evidenceDir, "ui-peer-probe.png") });
   await page.evaluate(() =>
     (window as unknown as { removePeer: () => void }).removePeer(),
   );

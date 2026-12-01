@@ -202,8 +202,10 @@ impl SavedState {
                 return Err(Error::InvalidStorage);
             }
         }
+        let mut key_ids = std::collections::HashSet::new();
         for (id, key) in &self.host_keys {
-            if !ids.contains(id) || !valid_hex(key, 32) || !ids.insert(key) {
+            if !ids.contains(id) || ids.contains(key) || !valid_hex(key, 32) || !key_ids.insert(key)
+            {
                 return Err(Error::InvalidStorage);
             }
         }

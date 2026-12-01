@@ -21,6 +21,7 @@ pub struct JoinPreview {
 pub struct AppView {
     pub saved: SavedState,
     pub connection: Snapshot,
+    pub active_internet_guest: bool,
     pub helper: helper::HelperStatus,
 }
 
@@ -32,6 +33,7 @@ pub struct App<S: Store> {
     pending: Option<(String, Invitation)>,
     runtime: Option<Box<dyn NetworkRuntime>>,
     active_generation: Option<u64>,
+    active_internet_guest: bool,
 }
 impl<S: Store> App<S> {
     pub fn new(store: S) -> Result<Self> {
@@ -45,6 +47,7 @@ impl<S: Store> App<S> {
             pending: None,
             runtime: None,
             active_generation: None,
+            active_internet_guest: false,
         })
     }
     pub fn with_runtime(mut self, runtime: Box<dyn NetworkRuntime>) -> Self {
@@ -69,7 +72,17 @@ impl<S: Store> App<S> {
                         Phase::Joining | Phase::Connected | Phase::Reconnecting
                     ) =>
                 {
-                    let ready = virtual_ip.is_some();
+                    // An Internet guest can own a TUN address before the host answers.
+                    let ready = virtual_ip.is_some()
+                        && (!self.active_internet_guest
+                            || peers.iter().any(|peer| {
+                                peer.virtual_ip.is_some()
+                                    && !matches!(
+                                        peer.path,
+                                        crate::adapter::PeerPath::Unreachable
+                                            | crate::adapter::PeerPath::Local
+                                    )
+                            }));
                     self.lifecycle.observe(generation, virtual_ip, peers)?;
                     if ready && matches!(phase, Phase::Joining | Phase::Reconnecting) {
                         self.lifecycle.transition(generation, Phase::Connected)?;
@@ -80,10 +93,12 @@ impl<S: Store> App<S> {
                 RuntimeEvent::Stopped if phase == Phase::Stopping => {
                     self.lifecycle.finish_stop(generation)?;
                     self.active_generation = None;
+                    self.active_internet_guest = false;
                 }
                 RuntimeEvent::Failed(error)
                     if !matches!(phase, Phase::Disconnected | Phase::Failed) =>
                 {
+                    self.active_internet_guest = false;
                     self.lifecycle.fail(generation, error)?
                 }
                 _ => (), // Old observations cannot resurrect a stopped/failed session.
@@ -96,6 +111,7 @@ impl<S: Store> App<S> {
         AppView {
             saved: self.saved.clone(),
             connection: self.lifecycle.snapshot(),
+            active_internet_guest: self.active_internet_guest,
             helper: if self.runtime.as_ref().is_some_and(|r| r.available()) {
                 helper::HelperStatus {
                     installed: true,
@@ -211,19 +227,22 @@ impl<S: Store> App<S> {
             .iter_mut()
             .find(|n| n.id == id)
             .ok_or(Error::NotFound)?;
+        let old_host = network.internet_id().map(str::to_owned);
         network.policy = policy;
         network.bootstrap = bootstrap;
         let new_host = Self::prepare_host(network)?;
         network.validate()?;
-        let previous = self.saved.host_keys.get(id).cloned();
+        let retired = if old_host.as_deref() != network.internet_id() {
+            updated.host_keys.remove(id)
+        } else {
+            None
+        };
         if let Some((key_id, _)) = &new_host {
             updated.host_keys.insert(id.into(), key_id.clone());
         }
         self.save_with_host(&updated, new_host.as_ref())?;
-        if new_host.is_some() {
-            if let Some(old) = previous {
-                let _ = self.store.remove_secret(&old);
-            }
+        if let Some(key_id) = retired {
+            let _ = self.store.remove_secret(&key_id);
         }
         self.saved = updated;
         Ok(())
@@ -422,6 +441,7 @@ impl<S: Store> App<S> {
         let network = self.network(id)?.clone();
         let generation = self.lifecycle.begin_start(id)?;
         self.active_generation = Some(generation);
+        self.active_internet_guest = false;
         self.events.record(&self.lifecycle.snapshot());
         let result = if self.runtime.as_ref().is_some_and(|r| r.available()) {
             self.store.get_secret(id).and_then(|credential| {
@@ -436,6 +456,7 @@ impl<S: Store> App<S> {
                     }
                     _ => None,
                 };
+                let guest = network.internet_id().is_some() && host_key.is_none();
                 let request = helper::HelperRequest::Start {
                     host_key,
                     protocol: 1,
@@ -447,7 +468,9 @@ impl<S: Store> App<S> {
                 self.runtime
                     .as_mut()
                     .ok_or(Error::HelperUnavailable)?
-                    .start(request)
+                    .start(request)?;
+                self.active_internet_guest = guest;
+                Ok(())
             })
         } else {
             Err(Error::HelperUnavailable)
@@ -461,6 +484,7 @@ impl<S: Store> App<S> {
     }
     pub fn disconnect(&mut self) -> Result<Snapshot> {
         let generation = self.lifecycle.begin_stop()?;
+        self.active_internet_guest = false;
         self.active_generation = Some(generation);
         self.events.record(&self.lifecycle.snapshot());
         let pending = match self.runtime.as_mut() {

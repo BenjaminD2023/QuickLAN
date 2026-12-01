@@ -1,9 +1,6 @@
 # Optional nodes on hardware you already own
 
-QuickLAN needs a shared reachable endpoint; it does not require a rented server
-or a project-operated service. You can use an existing friend's computer as the
-first contact point for a private group. This is a bootstrap peer, not a public
-relay: QuickLAN does not forward application data between other devices.
+QuickLAN's **Over the internet** mode uses the n0 public service after consent. Use the steps below for **On the same Wi-Fi or LAN** or **Custom connection** when you prefer to supply the first reachable address yourself. You can use a friend's existing computer. Keep that device online while friends join.
 
 1. On the host, create a network and select its actual Wi-Fi/Ethernet address.
    Connect and keep the window open while friends join. Same-router friends can
