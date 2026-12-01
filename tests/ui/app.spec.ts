@@ -102,21 +102,27 @@ async function installTestAdapter(page: Page) {
       }
       if (command === "preview_invitation") {
         const internet = args.token === "internet-invitation";
-        if (!internet && args.token !== "test-only-invitation")
+        const missingHost = args.token === "legacy-invitation";
+        if (!internet && !missingHost && args.token !== "test-only-invitation")
           throw "invalid_invitation";
         pending = {
           id: crypto.randomUUID().replaceAll("-", ""),
           label: "Game night",
           subnet: "10.92.16.0/24",
           policy: internet ? "assisted" : "manual",
-          bootstrap: [
-            internet
-              ? {
-                  endpoint: "iroh://" + "ab".repeat(32),
-                  operator: "n0 public network",
-                }
-              : { endpoint: "tcp://192.168.1.12:11010", operator: "Friend" },
-          ],
+          bootstrap: missingHost
+            ? []
+            : [
+                internet
+                  ? {
+                      endpoint: "iroh://" + "ab".repeat(32),
+                      operator: "n0 public network",
+                    }
+                  : {
+                      endpoint: "tcp://192.168.1.12:11010",
+                      operator: "Friend",
+                    },
+              ],
         };
         return { ticket: "test-only-ticket", network: pending };
       }
@@ -249,6 +255,26 @@ test("internet invitations identify n0 and require both permissions", async ({
   await join.click();
   await expect(page.getByRole("heading", { name: "Game night" })).toBeVisible();
 });
+test("an invitation missing a host asks for a repaired invitation", async ({
+  page,
+}) => {
+  await page
+    .getByRole("button", { name: "Join with invitation" })
+    .first()
+    .click();
+  await page.getByLabel("Invitation token").fill("legacy-invitation");
+  await page
+    .getByRole("button", { name: "Review invitation", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByText(/Ask the sender to set up the connection/),
+  ).toBeVisible();
+  await dialog.getByRole("checkbox", { name: /I trust/ }).check();
+  await expect(
+    dialog.getByRole("button", { name: "Join and connect" }),
+  ).toBeDisabled();
+});
 test("an online host can wait alone while a guest gets offline-host guidance", async ({
   page,
 }) => {
@@ -305,10 +331,20 @@ test("repair a saved network without an endpoint", async ({ page }) => {
       bootstrap: [],
     });
   });
+  const dialog = page.getByRole("dialog");
+  for (const action of ["Invite", "Connect"]) {
+    await page.getByRole("button", { name: action, exact: true }).click();
+    await expect(
+      dialog.getByRole("button", { name: "Save and connect" }),
+    ).toBeDisabled();
+    await expect(
+      dialog.getByRole("button", { name: "Copy invitation" }),
+    ).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
   await page
     .getByRole("button", { name: "Set up connection", exact: true })
     .click();
-  const dialog = page.getByRole("dialog");
   const save = dialog.getByRole("button", { name: "Save and connect" });
   await expect(save).toBeDisabled();
   await dialog.getByRole("checkbox", { name: /Allow n0/ }).check();

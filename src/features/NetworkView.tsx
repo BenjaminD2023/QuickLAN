@@ -75,6 +75,7 @@ export function NetworkView({
   const active = !["disconnected", "failed"].includes(phase);
   const peers = connection?.peers ?? [];
   const ip = connection?.virtual_ip;
+  const needsSetup = network.bootstrap.length === 0;
   const waitingForHost =
     current &&
     view.active_internet_guest &&
@@ -103,14 +104,14 @@ export function NetworkView({
           </div>
         </div>
         <div className="header-actions">
-          <button onClick={onInvite}>
+          <button onClick={needsSetup ? onPolicy : onInvite}>
             <UserRoundPlus />
             {t("invite")}
           </button>
           <button
             className={active ? "" : "primary"}
             disabled={busy}
-            onClick={active ? onDisconnect : onConnect}
+            onClick={active ? onDisconnect : needsSetup ? onPolicy : onConnect}
           >
             {active ? <Power /> : <Link />}
             {active ? t("disconnect") : t("connect")}
@@ -224,7 +225,7 @@ export function NetworkView({
           </button>
         </Notice>
       )}
-      {network.bootstrap.length === 0 && (
+      {needsSetup && (
         <Notice title={t("setupNeeded")}>
           <p>{t("noEndpoints")}</p>
           <button onClick={onPolicy}>{t("setupConnection")}</button>

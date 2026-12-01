@@ -55,6 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -71,6 +72,7 @@ jobs:
           python3 scripts/prepare-engine.py
           cargo build --manifest-path engine/Cargo.toml --features lab --locked --bin quicklan-engine
           npm ci
+          npx playwright install android
       - name: Boot disposable Android 15 emulator
         shell: bash
         run: |

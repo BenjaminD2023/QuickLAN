@@ -344,7 +344,7 @@ export function JoinDialog({
           </dl>
           <Notice title={t("bearer")}>{t("bearerHint")}</Notice>
           {preview.network.bootstrap.length === 0 && (
-            <p className="field-hint">{t("noEndpoints")}</p>
+            <Notice title={t("setupNeeded")}>{t("invitationNeedsHost")}</Notice>
           )}
           <label className="checkbox">
             <input
@@ -379,7 +379,9 @@ export function JoinDialog({
             {...props}
             submit={t("joinAndConnect")}
             disabled={
-              !trusted || (preview.network.policy !== "manual" && !consent)
+              preview.network.bootstrap.length === 0 ||
+              !trusted ||
+              (preview.network.policy !== "manual" && !consent)
             }
           />
         </form>
@@ -534,12 +536,7 @@ export function SettingsDialog({
         />
         {mode === "internet" && (
           <InternetConsent
-            joining={
-              usesInternet(network.bootstrap) &&
-              !network.bootstrap.some(
-                (n) => n.endpoint === internetHost.endpoint,
-              )
-            }
+            joining={usesInternet(network.bootstrap)}
             consent={consent}
             onConsent={setConsent}
           />

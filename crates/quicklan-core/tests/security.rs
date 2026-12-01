@@ -661,6 +661,14 @@ fn internet_guest_waits_for_live_peer_and_reconnects_when_host_leaves() {
     for (peers, phase) in [
         (vec![], Phase::Joining),
         (vec![host_peer(PeerPath::Unreachable)], Phase::Joining),
+        // DHCP may briefly give the guest the host address before rebinding.
+        (
+            vec![Peer {
+                virtual_ip: Some("10.77.88.2".into()),
+                ..host_peer(PeerPath::Direct)
+            }],
+            Phase::Joining,
+        ),
         (vec![host_peer(PeerPath::Relayed)], Phase::Connected),
         (vec![], Phase::Reconnecting),
         (vec![host_peer(PeerPath::Direct)], Phase::Connected),

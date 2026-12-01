@@ -250,13 +250,15 @@ export const en = {
   internetHostHint:
     "Keep QuickLAN connected on this device while friends use the network. Share an invitation after you connect.",
   internetJoinHint:
-    "The host must stay connected while you use this network. QuickLAN finds the host using the invitation.",
+    "The network host must keep QuickLAN connected while this network is in use.",
   internetConsent:
     "Allow n0 to help devices find each other and relay encrypted traffic when needed. The public service can see endpoint IDs, IP addresses, timing and traffic volume. Availability and speed can vary.",
   internetDetails: "Automatic internet connection",
   below50: "Below 50 ms",
   below100: "50–100 ms",
   above100: "Above 100 ms",
+  invitationNeedsHost:
+    "This invitation has no host address. Ask the sender to set up the connection in QuickLAN and send a new invitation.",
   readyForFriends: "Ready for friends",
   waitingForHost: "Waiting for the host",
   waitingForHostHint:
@@ -487,14 +489,15 @@ const zh: Record<TextKey, string> = {
   customMode: "自定义连接",
   internetHostHint:
     "朋友使用此网络期间，请让本机保持连接。连接后即可分享邀请。",
-  internetJoinHint:
-    "使用此网络期间，主机需要保持连接。QuickLAN 会通过邀请查找主机。",
+  internetJoinHint: "使用此网络期间，网络主机需要让 QuickLAN 保持连接。",
   internetConsent:
     "允许 n0 协助设备相互发现，并在需要时中继加密流量。该公共服务可看到端点 ID、IP 地址、时间及流量大小。服务可用性和速度可能变化。",
   internetDetails: "自动互联网连接",
   below50: "低于 50 毫秒",
   below100: "50 至 100 毫秒",
   above100: "高于 100 毫秒",
+  invitationNeedsHost:
+    "此邀请缺少主机地址。请让发送者在 QuickLAN 中设置连接，然后发送新邀请。",
   readyForFriends: "已就绪，等待朋友加入",
   waitingForHost: "正在等待主机",
   waitingForHostHint:

@@ -9,7 +9,9 @@ installer and a sideload-only Android signature.
 
 ## Build and verify
 
-The native workflow builds/tests on Windows x64, Apple Silicon and Intel Mac.
+The native workflow builds and tests Windows x64, Apple Silicon and Intel Mac,
+and Ubuntu 24.04 x64. On Ubuntu it installs the DEB, verifies the packaged
+helper through polkit, checks Secret Service storage and opens the desktop.
 It verifies real adapters, both-end authenticated IPC and cleanup; mounted Mac
 DMGs and installed Windows payloads are checked against the exact staged helper.
 The Windows smoke also opens/closes the native window and uninstalls. Separate
@@ -26,6 +28,8 @@ npm ci
 npm run tauri -- build --bundles app,dmg -- --locked
 # Native Windows
 npm run tauri -- build --bundles nsis -- --locked
+# Ubuntu 24.04 x64
+npm run tauri -- build --bundles deb -- --locked
 ```
 
 Output is under `src-tauri/target/release/bundle/`. Never stage a `lab` build.

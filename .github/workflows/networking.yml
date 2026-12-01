@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: networking-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   engine:
     strategy:
@@ -54,22 +54,22 @@ jobs:
       - name: Build networking engine
         id: engine_build
         run: cargo build --manifest-path engine/Cargo.toml --release --locked
-      - name: Build the unprivileged Internet interoperability probe
-        if: matrix.runner != 'macos-15-intel'
-        run: cargo build --manifest-path engine/Cargo.toml --release --example public_probe --locked
+      - name: Verify the three-member Internet transport offline
+        if: runner.os == 'Linux'
+        run: cargo run --manifest-path engine/Cargo.toml --release --example public_probe --locked -- --iroh-loopback
+      - name: Stage production engine and Windows driver
+        run: python scripts/stage-engine.py
+      - name: Build native acceptance drivers
+        run: cargo build -p quicklan-runtime --example engine_smoke --example internet_pair --locked
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.runner != 'macos-15-intel'
         with:
-          name: internet-probe-${{ matrix.runner }}
+          name: internet-pair-driver-${{ matrix.runner }}
           path: |
-            engine/target/release/examples/public_probe
-            engine/target/release/examples/public_probe.exe
+            target/debug/examples/internet_pair
+            target/debug/examples/internet_pair.exe
           if-no-files-found: error
           retention-days: 2
-      - name: Stage production engine and Windows driver
-        run: python scripts/stage-engine.py
-      - name: Build native acceptance driver
-        run: cargo build -p quicklan-runtime --example engine_smoke --locked
       - name: Real adapter and cleanup on Unix
         if: runner.os != 'Windows'
         run: sudo --preserve-env=CI ./target/debug/examples/engine_smoke ./src-tauri/resources/engine/quicklan-engine
@@ -167,7 +167,7 @@ jobs:
             target
           key: native-${{ matrix.runner }}-rust196-${{ hashFiles('engine/Cargo.lock', 'Cargo.lock') }}-${{ github.sha }}
   internet_pair:
-    name: Internet probe (${{ matrix.peer }}, ${{ matrix.role }})
+    name: Installed Internet test (${{ matrix.peer }}, ${{ matrix.role }})
     needs: engine
     # A late installer failure on a different platform does not invalidate the built probes.
     if: ${{ !cancelled() }}
@@ -192,12 +192,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Get this run's compiled probe
+      - name: Get this run's installer and native acceptance driver
         shell: bash
         run: |
           mkdir -p pair
-          gh run download "$GITHUB_RUN_ID" -n 'internet-probe-${{ matrix.runner }}' -D pair
-          chmod +x pair/public_probe*
+          gh run download "$GITHUB_RUN_ID" -n 'internet-pair-driver-${{ matrix.runner }}' -D pair
+          gh run download "$GITHUB_RUN_ID" -n 'quicklan-networking-installer-${{ matrix.runner }}' -D pair/package
+          chmod +x pair/internet_pair*
+          python scripts/install-pair-helper.py
       - name: Generate disposable receiving key
         if: matrix.role == 'guest'
         shell: bash
@@ -216,9 +218,10 @@ jobs:
         run: |
           umask 077
           python scripts/await-pair-artifact.py recipient
-          (pair/public_probe --iroh-host pair/invite && touch pair/host-ok) > pair/host.log 2>&1 </dev/null &
-          for attempt in {1..45}; do [ -s pair/invite ] && break; sleep 1; done
-          openssl cms -encrypt -binary -aes256 -in pair/invite -outform DER -out pair/ticket.der pair/recipient.pem
+          (sudo --preserve-env=CI pair/internet_pair "$PAIR_ENGINE" host && touch pair/host-ok) > pair/host.log 2>&1 </dev/null &
+          for attempt in {1..100}; do [ -s pair/invite ] && break; sleep 1; done
+          set -o pipefail
+          sudo cat pair/invite | openssl cms -encrypt -binary -aes256 -outform DER -out pair/ticket.der pair/recipient.pem
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.role == 'host'
         with:
@@ -231,7 +234,9 @@ jobs:
         run: |
           set -eo pipefail
           python scripts/await-pair-artifact.py ticket
-          openssl cms -decrypt -binary -inform DER -in pair/ticket.der -inkey pair/private.pem | pair/public_probe --iroh-join | tee pair/result.txt
+          driver=(pair/internet_pair)
+          if [ "$RUNNER_OS" == macOS ]; then driver=(sudo --preserve-env=CI pair/internet_pair); fi
+          openssl cms -decrypt -binary -inform DER -in pair/ticket.der -inkey pair/private.pem | "${driver[@]}" "$PAIR_ENGINE" guest | tee pair/result.txt
       - name: Check encrypted bidirectional transfer on the host
         if: matrix.role == 'host'
         shell: bash

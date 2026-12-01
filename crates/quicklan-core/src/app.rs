@@ -77,6 +77,7 @@ impl<S: Store> App<S> {
                         && (!self.active_internet_guest
                             || peers.iter().any(|peer| {
                                 peer.virtual_ip.is_some()
+                                    && peer.virtual_ip != virtual_ip
                                     && !matches!(
                                         peer.path,
                                         crate::adapter::PeerPath::Unreachable

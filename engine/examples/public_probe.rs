@@ -156,6 +156,7 @@ async fn start_peer(
     let mut flags = cfg.get_flags();
     flags.no_tun = true;
     flags.disable_p2p = true;
+    flags.disable_relay_data = owner.is_none();
     cfg.set_flags(flags);
     cfg.set_secure_mode(Some(
         process_secure_mode_cfg(SecureModeConfig {
@@ -267,7 +268,7 @@ impl Peer {
     }
 }
 
-async fn respond(peer: &mut Peer) -> TestResult<()> {
+async fn respond(peer: &mut Peer, address: u8) -> TestResult<()> {
     // Respond exclusively to this example's exact application payload.
     loop {
         let data = tokio::time::timeout(Duration::from_secs(60), peer.packets.recv())
@@ -277,10 +278,10 @@ async fn respond(peer: &mut Peer) -> TestResult<()> {
             continue;
         }
         let seq = u16::from_be_bytes([data[42], data[43]]);
-        if seq > COUNT || data != packet(2, 1, seq) {
+        if seq > COUNT || data != packet(2, address, seq) {
             continue;
         }
-        peer.send(1, 2, seq).await?;
+        peer.send(address, 2, seq).await?;
         if seq == COUNT {
             // Permit the final encrypted response to leave before closing QUIC.
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -289,14 +290,56 @@ async fn respond(peer: &mut Peer) -> TestResult<()> {
     }
 }
 
-async fn ping(peer: &mut Peer, network: &Network) -> TestResult<()> {
-    let mut times = Vec::new();
-    let mut paths = std::collections::BTreeMap::new();
-    // Sequence zero is a warmup; all subsequent attempts enter the loss count.
-    for seq in 0..=COUNT {
-        let expected = packet(1, 2, seq);
+#[derive(Default)]
+struct Samples {
+    sent: usize,
+    times: Vec<f64>,
+}
+impl Samples {
+    fn record(&mut self, elapsed: Option<f64>) {
+        self.sent += 1;
+        if let Some(ms) = elapsed {
+            self.times.push(ms);
+        }
+    }
+    fn report(&mut self, label: &str) {
+        self.times.sort_by(f64::total_cmp);
+        let n = self.times.len();
+        print!(
+            "{label}: {n}/{} within 1500 ms, {} lost",
+            self.sent,
+            self.sent - n
+        );
+        if n > 0 {
+            print!(
+                ", RTT p50 {:.2} ms, p95 {:.2} ms",
+                self.times[(n * 50).div_ceil(100) - 1],
+                self.times[(n * 95).div_ceil(100) - 1]
+            );
+        }
+        println!();
+    }
+}
+
+async fn ping(peer: &mut Peer, network: &Network, destination: u8) -> TestResult<()> {
+    let mut all = Samples::default();
+    let mut groups = std::collections::BTreeMap::<String, Samples>::new();
+    let host = network.internet_id().map(|id| format!("iroh:{id}"));
+    let selected = |peer: &Peer| {
+        host.as_deref()
+            .and_then(|id| peer.transport.as_ref()?.path(id))
+    };
+    for seq in 1..=COUNT {
+        // Account for the very first datagram. Give QUIC time to probe alternate paths
+        // between the first five samples and the remaining twenty.
+        if seq == 6 && host.is_some() {
+            tokio::time::sleep(Duration::from_secs(8)).await;
+        }
+        let phase = if seq <= 5 { "startup" } else { "settled" };
+        let before = selected(peer);
+        let expected = packet(destination, 2, seq);
         let sent = Instant::now();
-        peer.send(2, 1, seq).await?;
+        peer.send(2, destination, seq).await?;
         let matched = tokio::time::timeout(Duration::from_millis(1500), async {
             while let Some(payload) = peer.packets.recv().await {
                 if payload == expected {
@@ -307,40 +350,23 @@ async fn ping(peer: &mut Peer, network: &Network) -> TestResult<()> {
         })
         .await
         .unwrap_or(false);
-        if seq > 0 {
-            if matched {
-                times.push(sent.elapsed().as_secs_f64() * 1000.0);
-            }
-            if let Some(host) = network.internet_id() {
-                let path = peer
-                    .transport
-                    .as_ref()
-                    .and_then(|t| t.path(&format!("iroh:{host}")));
-                let path = path.unwrap_or(quicklan_core::adapter::PeerPath::Unknown);
-                *paths.entry(format!("{path:?}")).or_insert(0usize) += 1;
-            }
-        }
+        let elapsed = matched.then(|| sent.elapsed().as_secs_f64() * 1000.0);
+        let after = selected(peer);
+        let label = match (before, after) {
+            (Some(a), Some(b)) if a != b => format!("{phase}, host path {a:?} to {b:?}"),
+            (Some(path), _) | (_, Some(path)) => format!("{phase}, host path {path:?}"),
+            _ => phase.to_owned(),
+        };
+        all.record(elapsed);
+        groups.entry(label).or_default().record(elapsed);
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    times.sort_by(f64::total_cmp);
-    let received = times.len();
-    println!(
-        "Encrypted packet round trips: {received}/{COUNT}; lost: {}",
-        usize::from(COUNT) - received
-    );
-    if !paths.is_empty() {
-        println!("Selected iroh path during samples: {paths:?}");
+    all.report("Encrypted application round trips");
+    for (label, mut samples) in groups {
+        samples.report(&label);
     }
-    if received == 0 {
-        return Err("no verified echo returned".into());
-    }
-    println!(
-        "RTT p50 {:.2} ms, p95 {:.2} ms",
-        times[(received * 50).div_ceil(100) - 1],
-        times[(received * 95).div_ceil(100) - 1]
-    );
-    if received != usize::from(COUNT) {
-        return Err("packet loss during probe".into());
+    if all.sent != all.times.len() {
+        return Err("encrypted echo exceeded the packet deadline".into());
     }
     Ok(())
 }
@@ -412,7 +438,7 @@ async fn main() -> TestResult<()> {
         .await?;
         let result = async {
             client.wait_for(1, Duration::from_secs(90)).await?;
-            ping(&mut client, &invitation.network).await
+            ping(&mut client, &invitation.network, 1).await
         }
         .await;
         client.shutdown().await;
@@ -457,7 +483,7 @@ async fn main() -> TestResult<()> {
         println!("Host ready. Waiting for the disposable test invitation to be joined.");
         let result = async {
             host.wait_for(2, Duration::from_secs(300)).await?;
-            respond(&mut host).await
+            respond(&mut host, 1).await
         }
         .await;
         fs::remove_file(path)?;
@@ -477,7 +503,38 @@ async fn main() -> TestResult<()> {
                 host.wait_for(2, Duration::from_secs(90)),
                 client.wait_for(1, Duration::from_secs(90))
             )?;
-            tokio::try_join!(respond(&mut host), ping(&mut client, &invitation.network))?;
+            tokio::try_join!(
+                respond(&mut host, 1),
+                ping(&mut client, &invitation.network, 1)
+            )?;
+            if mode == "--iroh-loopback" {
+                // All EasyTier direct listeners and hole punching are disabled in
+                // this test. Guests can only reach each other via the invited host.
+                let mut other = start_peer(
+                    &invitation.network,
+                    &invitation.credential,
+                    3,
+                    None,
+                    None,
+                    sockets,
+                )
+                .await?;
+                println!("Guest to guest via the hosting device:");
+                let exchange = async {
+                    tokio::try_join!(
+                        client.wait_for(3, Duration::from_secs(30)),
+                        other.wait_for(2, Duration::from_secs(30))
+                    )?;
+                    tokio::try_join!(
+                        respond(&mut other, 3),
+                        ping(&mut client, &invitation.network, 3)
+                    )?;
+                    TestResult::Ok(())
+                }
+                .await;
+                other.shutdown().await;
+                exchange?;
+            }
             Ok(())
         }
         .await;
@@ -485,7 +542,7 @@ async fn main() -> TestResult<()> {
         result
     };
     println!(
-        "Bidirectional encrypted application packets: {}",
+        "All encrypted round trips met their deadline: {}",
         result.is_ok()
     );
     host.shutdown().await;
