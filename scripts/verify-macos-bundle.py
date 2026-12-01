@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix='quicklan-dmg-') as tmp:
   app=apps[0];helper=app/'Contents/Resources/resources/engine/quicklan-engine'
   expected=hashlib.sha256((ROOT/'src-tauri/resources/engine/quicklan-engine').read_bytes()).hexdigest()
   assert helper.is_file() and hashlib.sha256(helper.read_bytes()).hexdigest()==expected, 'Bundled helper digest changed or resource path is wrong'
-  assert subprocess.check_output([str(helper),'--version'],text=True).strip()=='quicklan-engine-0.2.0-easytier-2.6.4'
+  assert subprocess.check_output([str(helper),'--version'],text=True).strip()=='quicklan-engine-0.3.0-easytier-2.6.4'
   probe=subprocess.run([str(helper),'--stdio-lab'],input=b'',capture_output=True,timeout=5)
   assert probe.returncode==2 and not probe.stdout
   info=plistlib.loads((app/'Contents/Info.plist').read_bytes())

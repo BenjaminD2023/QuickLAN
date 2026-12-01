@@ -9,6 +9,7 @@ import {
   Power,
 } from "lucide-react";
 import type { AppView, Peer, SavedNetwork } from "../lib/types";
+import { usesInternet } from "../lib/internet";
 import { errorText, useText } from "../lib/i18n";
 import { Notice } from "../components/ui";
 export function Welcome({
@@ -74,6 +75,24 @@ export function NetworkView({
   const active = !["disconnected", "failed"].includes(phase);
   const peers = connection?.peers ?? [];
   const ip = connection?.virtual_ip;
+  const needsSetup = network.bootstrap.length === 0;
+  const waitingForHost =
+    current &&
+    view.active_internet_guest &&
+    (phase === "joining" || phase === "reconnecting");
+  const hostingAlone =
+    usesInternet(network.bootstrap) &&
+    phase === "connected" &&
+    !view.active_internet_guest &&
+    !peers.some(
+      (peer) =>
+        peer.virtual_ip && peer.path !== "unreachable" && peer.path !== "local",
+    );
+  const status = waitingForHost
+    ? "waitingForHost"
+    : hostingAlone
+      ? "readyForFriends"
+      : phase;
   return (
     <section className="network-view">
       <header className="page-header">
@@ -81,18 +100,18 @@ export function NetworkView({
           <h1>{network.label}</h1>
           <div className={`connection-status ${phase}`} aria-live="polite">
             <span />
-            {t(phase)}
+            {t(status)}
           </div>
         </div>
         <div className="header-actions">
-          <button onClick={onInvite}>
+          <button onClick={needsSetup ? onPolicy : onInvite}>
             <UserRoundPlus />
             {t("invite")}
           </button>
           <button
             className={active ? "" : "primary"}
             disabled={busy}
-            onClick={active ? onDisconnect : onConnect}
+            onClick={active ? onDisconnect : needsSetup ? onPolicy : onConnect}
           >
             {active ? <Power /> : <Link />}
             {active ? t("disconnect") : t("connect")}
@@ -139,7 +158,15 @@ export function NetworkView({
           {peers.length === 0 ? (
             <div className="empty-peers">
               <strong>{t("noDevices")}</strong>
-              <p>{t(ip ? "waitingForFriends" : "noDevicesHint")}</p>
+              <p>
+                {t(
+                  waitingForHost
+                    ? "waitingForHostHint"
+                    : ip
+                      ? "waitingForFriends"
+                      : "noDevicesHint",
+                )}
+              </p>
             </div>
           ) : (
             <ul className="peer-list">
@@ -160,17 +187,22 @@ export function NetworkView({
           )}
         </div>
       </div>
+      {waitingForHost && peers.length > 0 && (
+        <Notice>{t("waitingForHostHint")}</Notice>
+      )}
       <button className="policy-row" onClick={onPolicy}>
         <Shield />
         <span>
           <strong>{t("policy")}</strong>
           <small>
             {t(
-              network.policy === "manual"
-                ? "manualDetail"
-                : network.policy === "direct_only"
-                  ? "directOnlyDetail"
-                  : "assistedDetail",
+              usesInternet(network.bootstrap)
+                ? "internetDetails"
+                : network.policy === "manual"
+                  ? "manualDetail"
+                  : network.policy === "direct_only"
+                    ? "directOnlyDetail"
+                    : "assistedDetail",
             )}
           </small>
           <small>
@@ -193,7 +225,7 @@ export function NetworkView({
           </button>
         </Notice>
       )}
-      {network.bootstrap.length === 0 && (
+      {needsSetup && (
         <Notice title={t("setupNeeded")}>
           <p>{t("noEndpoints")}</p>
           <button onClick={onPolicy}>{t("setupConnection")}</button>

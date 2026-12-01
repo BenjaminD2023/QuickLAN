@@ -1,7 +1,19 @@
 //! Read-only inspection before creating a virtual interface. No DNS/firewall writes.
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android", windows, test))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android",
+    windows,
+    test
+))]
 use crate::error::{Error, Result};
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android", windows, test))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android",
+    windows,
+    test
+))]
 use ipnet::Ipv4Net;
 
 #[cfg(target_os = "macos")]
@@ -161,9 +173,8 @@ pub fn parse_proc_net_route(text: &str) -> Result<Vec<Ipv4Net>> {
         let _use = cols.next().ok_or(Error::CoreFailed)?;
         let _metric = cols.next().ok_or(Error::CoreFailed)?;
         let mask = cols.next().ok_or(Error::CoreFailed)?;
-        let dest = u32::from_be(
-            u32::from_str_radix(destination, 16).map_err(|_| Error::CoreFailed)?,
-        );
+        let dest =
+            u32::from_be(u32::from_str_radix(destination, 16).map_err(|_| Error::CoreFailed)?);
         let mask = u32::from_be(u32::from_str_radix(mask, 16).map_err(|_| Error::CoreFailed)?);
         if mask == 0 {
             continue;
@@ -172,8 +183,8 @@ pub fn parse_proc_net_route(text: &str) -> Result<Vec<Ipv4Net>> {
         if prefix == 0 || prefix > 32 || mask != u32::MAX << (32 - prefix) {
             return Err(Error::CoreFailed);
         }
-        let net = Ipv4Net::new(std::net::Ipv4Addr::from(dest), prefix)
-            .map_err(|_| Error::CoreFailed)?;
+        let net =
+            Ipv4Net::new(std::net::Ipv4Addr::from(dest), prefix).map_err(|_| Error::CoreFailed)?;
         routes.push(net);
     }
     if !header {

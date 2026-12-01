@@ -1,5 +1,11 @@
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import type { AppView, SavedNetwork } from "../../src/lib/types";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const evidenceDir =
+  process.env.QUICKLAN_UI_EVIDENCE || join(tmpdir(), "quicklan-easy-ui");
 async function installTestAdapter(page: Page) {
   await page.addInitScript(() => {
     const networks: Record<string, unknown>[] = [];
@@ -95,15 +101,28 @@ async function installTestAdapter(page: Page) {
         return connection;
       }
       if (command === "preview_invitation") {
-        if (args.token !== "test-only-invitation") throw "invalid_invitation";
+        const internet = args.token === "internet-invitation";
+        const missingHost = args.token === "legacy-invitation";
+        if (!internet && !missingHost && args.token !== "test-only-invitation")
+          throw "invalid_invitation";
         pending = {
           id: crypto.randomUUID().replaceAll("-", ""),
           label: "Game night",
           subnet: "10.92.16.0/24",
-          policy: "manual",
-          bootstrap: [
-            { endpoint: "tcp://192.168.1.12:11010", operator: "Friend" },
-          ],
+          policy: internet ? "assisted" : "manual",
+          bootstrap: missingHost
+            ? []
+            : [
+                internet
+                  ? {
+                      endpoint: "iroh://" + "ab".repeat(32),
+                      operator: "n0 public network",
+                    }
+                  : {
+                      endpoint: "tcp://192.168.1.12:11010",
+                      operator: "Friend",
+                    },
+              ],
         };
         return { ticket: "test-only-ticket", network: pending };
       }
@@ -164,6 +183,181 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("TEST SIMULATION — no networking")).toBeVisible();
 });
+test("internet host requires consent and no manual address", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page
+    .getByRole("button", { name: "Create a network", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page).toHaveTitle("QuickLAN");
+  await expect(dialog.getByLabel("How will friends connect?")).toHaveValue(
+    "internet",
+  );
+  await dialog.getByLabel("Network label").fill("Across town");
+  await expect(dialog.getByLabel("Reachable endpoint")).toHaveCount(0);
+  await expect(
+    dialog.getByRole("button", { name: "Create and connect" }),
+  ).toBeDisabled();
+  await dialog.getByRole("checkbox", { name: /Allow n0/ }).check();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await page.screenshot({
+    path: `${evidenceDir}/ui-internet-mobile.png`,
+  });
+  await dialog.getByRole("button", { name: "Create and connect" }).click();
+  await expect(
+    page.getByRole("button", {
+      name: /Connection policy Automatic internet connection/,
+    }),
+  ).toBeVisible();
+  const saved = await page.evaluate(
+    async () =>
+      (
+        (await window.__QUICKLAN_TEST_INVOKE!("get_state")) as {
+          saved: { networks: { bootstrap: unknown[]; policy: string }[] };
+        }
+      ).saved.networks[0],
+  );
+  expect(saved.policy).toBe("assisted");
+  expect(saved.bootstrap).toEqual([
+    { endpoint: "iroh://host", operator: "n0 public network" },
+  ]);
+  expect(errors).toEqual([]);
+});
+test("internet invitations identify n0 and require both permissions", async ({
+  page,
+}) => {
+  await page
+    .getByRole("button", { name: "Join with invitation" })
+    .first()
+    .click();
+  await page.getByLabel("Invitation token").fill("internet-invitation");
+  await page
+    .getByRole("button", { name: "Review invitation", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByText("n0 public network", { exact: true }),
+  ).toBeVisible();
+  await dialog.getByRole("checkbox", { name: /I trust/ }).check();
+  const join = dialog.getByRole("button", { name: "Join and connect" });
+  await expect(join).toBeDisabled();
+  await dialog.getByRole("checkbox", { name: /Allow n0/ }).check();
+  await expect(join).toBeEnabled();
+  await join.click();
+  await expect(page.getByRole("heading", { name: "Game night" })).toBeVisible();
+});
+test("an invitation missing a host asks for a repaired invitation", async ({
+  page,
+}) => {
+  await page
+    .getByRole("button", { name: "Join with invitation" })
+    .first()
+    .click();
+  await page.getByLabel("Invitation token").fill("legacy-invitation");
+  await page
+    .getByRole("button", { name: "Review invitation", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByText(/Ask the sender to set up the connection/),
+  ).toBeVisible();
+  await dialog.getByRole("checkbox", { name: /I trust/ }).check();
+  await expect(
+    dialog.getByRole("button", { name: "Join and connect" }),
+  ).toBeDisabled();
+});
+test("an online host can wait alone while a guest gets offline-host guidance", async ({
+  page,
+}) => {
+  await page.evaluate(async () => {
+    const invoke = window.__QUICKLAN_TEST_INVOKE!;
+    const network = (await invoke("create_network", {
+      label: "Internet test",
+      policy: "assisted",
+      bootstrap: [
+        {
+          endpoint: "iroh://" + "ab".repeat(32),
+          operator: "n0 public network",
+        },
+      ],
+    })) as SavedNetwork;
+    const view = (await invoke("get_state")) as AppView;
+    view.connection = {
+      phase: "connected",
+      network_id: network.id,
+      virtual_ip: "10.73.42.1",
+      peers: [],
+      error: null,
+    };
+    view.active_internet_guest = false;
+    window.__QUICKLAN_TEST_INVOKE = async (command, args) => {
+      if (command === "get_state") return structuredClone(view);
+      if (command === "fixture_wait_for_host") {
+        view.active_internet_guest = true;
+        view.connection.phase = "reconnecting";
+        return;
+      }
+      return invoke(command, args);
+    };
+  });
+  await expect(
+    page.getByText("Ready for friends", { exact: true }),
+  ).toBeVisible();
+  await page.evaluate(() =>
+    window.__QUICKLAN_TEST_INVOKE!("fixture_wait_for_host"),
+  );
+  await expect(
+    page.getByText("Waiting for the host", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/Ask the host to open QuickLAN/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Disconnect", exact: true }),
+  ).toBeEnabled();
+});
+test("repair a saved network without an endpoint", async ({ page }) => {
+  await page.evaluate(async () => {
+    await window.__QUICKLAN_TEST_INVOKE!("create_network", {
+      label: "Old network",
+      policy: "manual",
+      bootstrap: [],
+    });
+  });
+  const dialog = page.getByRole("dialog");
+  for (const action of ["Invite", "Connect"]) {
+    await page.getByRole("button", { name: action, exact: true }).click();
+    await expect(
+      dialog.getByRole("button", { name: "Save and connect" }),
+    ).toBeDisabled();
+    await expect(
+      dialog.getByRole("button", { name: "Copy invitation" }),
+    ).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+  await page
+    .getByRole("button", { name: "Set up connection", exact: true })
+    .click();
+  const save = dialog.getByRole("button", { name: "Save and connect" });
+  await expect(save).toBeDisabled();
+  await dialog.getByRole("checkbox", { name: /Allow n0/ }).check();
+  await save.click();
+  await expect(
+    page.getByText("Share a new invitation with your friends."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: /Connection policy Automatic internet connection/,
+    }),
+  ).toBeVisible();
+});
 test("choose a local host endpoint and preserve it in saved connection settings", async ({
   page,
 }) => {
@@ -171,6 +365,7 @@ test("choose a local host endpoint and preserve it in saved connection settings"
     .getByRole("button", { name: "Create a network", exact: true })
     .click();
   await page.getByLabel("Network label", { exact: true }).fill("Local friends");
+  await page.getByLabel("How will friends connect?").selectOption("lan");
   await page
     .getByRole("button", { name: "Host on the same Wi-Fi or LAN" })
     .click();
@@ -216,6 +411,7 @@ test("create, real error presentation, invite, settings and local forget", async
   await expect(
     page.getByRole("button", { name: "Create and connect", exact: true }),
   ).toBeDisabled();
+  await page.getByLabel("How will friends connect?").selectOption("lan");
   await page
     .getByRole("button", { name: "Host on the same Wi-Fi or LAN" })
     .click();
@@ -232,7 +428,9 @@ test("create, real error presentation, invite, settings and local forget", async
   await expect(
     page.getByText("Connection unavailable", { exact: true }),
   ).toBeVisible();
-  await page.screenshot({ path: "docs/evidence/ui-network.png" });
+  await page.screenshot({
+    path: `${evidenceDir}/ui-network.png`,
+  });
   await expect(
     page.getByText("No connected devices", { exact: true }),
   ).toBeVisible();
@@ -291,7 +489,7 @@ test("join is previewed and requires trust; malformed invitations remain errors"
     page.getByRole("button", { name: "Join and connect", exact: true }),
   ).toBeDisabled();
   await page.screenshot({
-    path: `${process.env.QUICKLAN_UI_EVIDENCE || "/tmp/quicklan-easy-ui"}/ui-join.png`,
+    path: `${evidenceDir}/ui-join.png`,
   });
   await page.getByRole("checkbox").check();
   await page
@@ -300,18 +498,20 @@ test("join is previewed and requires trust; malformed invitations remain errors"
   await expect(
     page.getByRole("heading", { name: "Game night", exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("Connection unavailable", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Connection unavailable", { exact: true }),
+  ).toBeVisible();
 });
 test("keyboard, dark mode, diagnostics and narrow layout", async ({ page }) => {
   await page.screenshot({
-    path: `${process.env.QUICKLAN_UI_EVIDENCE || "/tmp/quicklan-easy-ui"}/ui-empty.png`,
+    path: `${evidenceDir}/ui-empty.png`,
   });
   await page
     .getByRole("button", { name: "Create a network", exact: true })
     .click();
   await expect(page.getByLabel("Network label", { exact: true })).toBeFocused();
   await page.screenshot({
-    path: `${process.env.QUICKLAN_UI_EVIDENCE || "/tmp/quicklan-easy-ui"}/ui-create.png`,
+    path: `${evidenceDir}/ui-create.png`,
   });
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).not.toBeVisible();
@@ -322,7 +522,7 @@ test("keyboard, dark mode, diagnostics and narrow layout", async ({ page }) => {
     .click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.screenshot({
-    path: `${process.env.QUICKLAN_UI_EVIDENCE || "/tmp/quicklan-easy-ui"}/ui-dark.png`,
+    path: `${evidenceDir}/ui-dark.png`,
   });
   await page.getByRole("button", { name: "Diagnostics", exact: true }).click();
   await expect(
@@ -330,7 +530,7 @@ test("keyboard, dark mode, diagnostics and narrow layout", async ({ page }) => {
   ).toBeEnabled();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({
-    path: `${process.env.QUICKLAN_UI_EVIDENCE || "/tmp/quicklan-easy-ui"}/ui-narrow.png`,
+    path: `${evidenceDir}/ui-narrow.png`,
   });
   const overflows = await page.evaluate(
     () => document.documentElement.scrollWidth > innerWidth,
@@ -413,6 +613,7 @@ test("live peer details, explicit TCP probe and peer disappearance", async ({
   await page.getByRole("button", { name: /A friend's device/ }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("4.2 ms")).toBeVisible();
+  await expect(dialog.getByText(/Below 50 ms/)).toBeVisible();
   await dialog.getByLabel("TCP port").fill("25565");
   await dialog
     .getByRole("button", { name: "Check application port", exact: true })
@@ -424,7 +625,7 @@ test("live peer details, explicit TCP probe and peer disappearance", async ({
   await expect(dialog.getByRole("status")).toContainText(
     "TCP connection accepted",
   );
-  await page.screenshot({ path: "/tmp/quicklan-peer-probe.png" });
+  await page.screenshot({ path: join(evidenceDir, "ui-peer-probe.png") });
   await page.evaluate(() =>
     (window as unknown as { removePeer: () => void }).removePeer(),
   );

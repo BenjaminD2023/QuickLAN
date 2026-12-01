@@ -28,6 +28,19 @@ struct NativeState {
 
 static STATE: Mutex<Option<NativeState>> = Mutex::new(None);
 
+// reqwest uses the platform trust manager when connecting to discovery services.
+// Initialize its class loader on a Java-owned thread before spawning the engine.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_quicklan_android_NativeBridge_initializeTls<'caller>(
+    mut env: jni_verifier::EnvUnowned<'caller>,
+    _this: jni_verifier::objects::JObject<'caller>,
+    context: jni_verifier::objects::JObject<'caller>,
+) {
+    env.with_env(|env| rustls_platform_verifier::android::init_with_env(env, context))
+        .resolve::<jni_verifier::errors::ThrowRuntimeExAndDefault>();
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_quicklan_android_NativeBridge_initialize(
     mut env: JNIEnv,

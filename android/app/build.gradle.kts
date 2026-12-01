@@ -11,8 +11,8 @@ android {
         applicationId = "io.quicklan.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.2.2"
+        versionCode = 30
+        versionName = "0.3.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -54,6 +54,11 @@ android {
 }
 
 dependencies {
+    // The JNI verifier requires its matching Kotlin component.
+    val lock = rootProject.file("native/Cargo.lock").readText().replace("\r\n", "\n")
+    val verifier = Regex("""(?m)^name = "rustls-platform-verifier-android"\nversion = "([^"]+)"$""")
+        .find(lock)?.groupValues?.get(1) ?: error("Android TLS verifier missing from Cargo.lock")
+    implementation("org.rustls:rustls-platform-verifier:$verifier")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.webkit:webkit:1.12.1")

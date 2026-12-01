@@ -105,11 +105,36 @@ fn run(
     let listener = quicklan_ipc::LocalListener::bind().map_err(|_| Error::UnsafePath)?;
     let child = elevation::launch(&engine, &digest, &listener.endpoint(), std::process::id())?;
     let result = (|| {
+        #[cfg(target_os = "linux")]
+        let mut stream = {
+            // pkexec keeps its PID across exec; an ordinary user may need time
+            // to answer the graphical prompt before the socket can connect.
+            let deadline = std::time::Instant::now() + Duration::from_secs(120);
+            loop {
+                match listener.accept(child.pid, Duration::from_millis(150)) {
+                    Ok(stream) => break stream,
+                    Err(e) if e.kind() == std::io::ErrorKind::TimedOut => (),
+                    Err(_) => return Err(Error::Unauthorized),
+                }
+                if stop.load(Ordering::SeqCst) {
+                    child.cancel_authorization();
+                    return Ok(());
+                }
+                if child.wait(Duration::ZERO) {
+                    return Err(Error::PermissionDenied);
+                }
+                if std::time::Instant::now() >= deadline {
+                    child.cancel_authorization();
+                    return Err(Error::PermissionDenied);
+                }
+            }
+        };
+        #[cfg(not(target_os = "linux"))]
         let mut stream = listener
             .accept(child.pid, Duration::from_secs(10))
             .map_err(|_| Error::Unauthorized)?;
         let ready: EngineReply = protocol::receive(&mut stream).map_err(|_| Error::CoreFailed)?;
-        if !matches!(ready, EngineReply::Ready { protocol: 1, ref engine_version } if engine_version == "quicklan-engine-0.2.0-easytier-2.6.4")
+        if !matches!(ready, EngineReply::Ready { protocol: 1, ref engine_version } if engine_version == "quicklan-engine-0.3.0-easytier-2.6.4")
         {
             return Err(Error::IncompatibleCore);
         }
@@ -181,6 +206,7 @@ fn run(
         let _ = reader_thread.join();
         outcome
     })();
+    drop(listener);
     // Dropping the stream also handles every error path. The engine treats EOF
     // as mandatory teardown. Never acknowledge a disconnect while it is alive.
     if !child.wait(Duration::from_secs(20)) {

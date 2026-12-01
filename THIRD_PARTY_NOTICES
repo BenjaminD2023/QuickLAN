@@ -1,4 +1,4 @@
-QuickLAN 0.2.2 — native networking preview
+QuickLAN 0.3.0 — native networking preview
 Copyright 2026 QuickLAN contributors.
 Desktop, domain, IPC and runtime source: Apache-2.0; see LICENSE.
 Separate quicklan-engine program: GPL-3.0-only with the additional Wintun
@@ -17,6 +17,10 @@ The separate desktop engine and combined Android application link a modified
 EasyTier library. Changes are identified in upstream/quicklan.patch. Exact
 source, dependency sources, lockfiles and build instructions must accompany
 each binary release. See licenses/SOURCE_AVAILABILITY.md.
+
+Desktop and Android engines use iroh 1.5.0 (MIT OR Apache-2.0) for internet
+peer discovery, encrypted connections and relaying. See the engine and Android
+dependency notices for iroh's upstream license texts.
 
 The desktop uses Tauri (MIT/Apache-2.0), React (MIT), lucide (ISC), keyring
 (MIT/Apache-2.0) and their dependencies. See licenses/DEPENDENCY_LICENSES.txt,

@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: networking-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   engine:
     strategy:
@@ -16,10 +16,11 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, macos-15, macos-15-intel, windows-2022]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Install Rust
         run: rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy
@@ -35,9 +36,11 @@ jobs:
           restore-keys: |
             native-${{ matrix.runner }}-rust196-${{ hashFiles('engine/Cargo.lock', 'Cargo.lock') }}-
             native-${{ matrix.runner }}-rust196-
-      - name: Install protobuf compiler on Linux
+      - name: Install Linux build and desktop verification dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev gnome-keyring pkexec xvfb xdotool dbus-x11
       - name: Install protobuf compiler on macOS
         if: runner.os == 'macOS'
         run: brew install protobuf
@@ -51,10 +54,22 @@ jobs:
       - name: Build networking engine
         id: engine_build
         run: cargo build --manifest-path engine/Cargo.toml --release --locked
+      - name: Verify the three-member Internet transport offline
+        if: runner.os == 'Linux'
+        run: cargo run --manifest-path engine/Cargo.toml --release --example public_probe --locked -- --iroh-loopback
       - name: Stage production engine and Windows driver
         run: python scripts/stage-engine.py
-      - name: Build native acceptance driver
-        run: cargo build -p quicklan-runtime --example engine_smoke --locked
+      - name: Build native acceptance drivers
+        run: cargo build -p quicklan-runtime --example engine_smoke --example internet_pair --locked
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.runner != 'macos-15-intel'
+        with:
+          name: internet-pair-driver-${{ matrix.runner }}
+          path: |
+            target/debug/examples/internet_pair
+            target/debug/examples/internet_pair.exe
+          if-no-files-found: error
+          retention-days: 2
       - name: Real adapter and cleanup on Unix
         if: runner.os != 'Windows'
         run: sudo --preserve-env=CI ./target/debug/examples/engine_smoke ./src-tauri/resources/engine/quicklan-engine
@@ -63,12 +78,10 @@ jobs:
         shell: pwsh
         run: ./target/debug/examples/engine_smoke.exe ./src-tauri/resources/engine/quicklan-engine.exe
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        if: runner.os != 'Linux'
         with:
           node-version: 22.22.3
           cache: npm
       - name: Verify desktop application
-        if: runner.os != 'Linux'
         run: |
           npm ci
           npm run lint
@@ -78,6 +91,16 @@ jobs:
           npx playwright install chromium --only-shell
           npm run test:e2e
           git restore docs/evidence/ui-*.png
+      # Native target caches include installers from previous versions. Only
+      # output created by this job may be validated and uploaded.
+      - name: Clear restored installer outputs
+        shell: bash
+        run: rm -rf -- src-tauri/target/release/bundle
+      - name: Package and verify installed Ubuntu desktop
+        if: runner.os == 'Linux'
+        run: |
+          npm run tauri -- build --bundles deb -- --locked
+          bash scripts/linux-installer-smoke.sh src-tauri/target/release/bundle/deb/*.deb
       - name: Build macOS application and disk image
         if: runner.os == 'macOS'
         run: |
@@ -97,13 +120,12 @@ jobs:
           cargo build -p quicklan-runtime --example firewall_smoke --locked
           python scripts/firewall-smoke.py
       - name: Record native build checksums
-        if: runner.os != 'Linux'
         run: python scripts/build-manifest.py --bundle-root src-tauri/target/release/bundle --target ${{ matrix.runner }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: runner.os != 'Linux'
         with:
           name: quicklan-networking-installer-${{ matrix.runner }}
           path: |
+            src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/dmg/*.dmg
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/firewall-smoke.json
@@ -144,3 +166,86 @@ jobs:
             src-tauri/target
             target
           key: native-${{ matrix.runner }}-rust196-${{ hashFiles('engine/Cargo.lock', 'Cargo.lock') }}-${{ github.sha }}
+  internet_pair:
+    name: Installed Internet test (${{ matrix.peer }}, ${{ matrix.role }})
+    needs: engine
+    # A late installer failure on a different platform does not invalidate the built probes.
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {peer: windows, role: host, runner: ubuntu-24.04}
+          - {peer: windows, role: guest, runner: windows-2022}
+          - {peer: mac, role: host, runner: ubuntu-24.04}
+          - {peer: mac, role: guest, runner: macos-15}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PAIR: ${{ matrix.peer }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Get this run's installer and native acceptance driver
+        shell: bash
+        run: |
+          mkdir -p pair
+          gh run download "$GITHUB_RUN_ID" -n 'internet-pair-driver-${{ matrix.runner }}' -D pair
+          gh run download "$GITHUB_RUN_ID" -n 'quicklan-networking-installer-${{ matrix.runner }}' -D pair/package
+          chmod +x pair/internet_pair*
+          python scripts/install-pair-helper.py
+      - name: Generate disposable receiving key
+        if: matrix.role == 'guest'
+        shell: bash
+        run: |
+          umask 077
+          MSYS2_ARG_CONV_EXCL='*' openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -subj '/CN=QuickLAN ephemeral CI' -keyout pair/private.pem -out pair/recipient.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.role == 'guest'
+        with:
+          name: recipient-${{ env.PAIR }}
+          path: pair/recipient.pem
+          retention-days: 1
+      - name: Start an isolated host and encrypt its invitation for the guest
+        if: matrix.role == 'host'
+        shell: bash
+        run: |
+          umask 077
+          python scripts/await-pair-artifact.py recipient
+          (sudo --preserve-env=CI pair/internet_pair "$PAIR_ENGINE" host && touch pair/host-ok) > pair/host.log 2>&1 </dev/null &
+          for attempt in {1..100}; do [ -s pair/invite ] && break; sleep 1; done
+          set -o pipefail
+          sudo cat pair/invite | openssl cms -encrypt -binary -aes256 -outform DER -out pair/ticket.der pair/recipient.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.role == 'host'
+        with:
+          name: ticket-${{ env.PAIR }}
+          path: pair/ticket.der
+          retention-days: 1
+      - name: Join a separate machine and measure application RTT
+        if: matrix.role == 'guest'
+        shell: bash
+        run: |
+          set -eo pipefail
+          python scripts/await-pair-artifact.py ticket
+          driver=(pair/internet_pair)
+          if [ "$RUNNER_OS" == macOS ]; then driver=(sudo --preserve-env=CI pair/internet_pair); fi
+          openssl cms -decrypt -binary -inform DER -in pair/ticket.der -inkey pair/private.pem | "${driver[@]}" "$PAIR_ENGINE" guest | tee pair/result.txt
+      - name: Check encrypted bidirectional transfer on the host
+        if: matrix.role == 'host'
+        shell: bash
+        run: |
+          for attempt in {1..75}; do [ -f pair/host-ok ] && break; sleep 5; done
+          cat pair/host.log
+          test -f pair/host-ok
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.role == 'guest'
+        with:
+          name: internet-rtt-${{ env.PAIR }}
+          path: pair/result.txt

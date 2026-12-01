@@ -12,22 +12,24 @@ concurrency:
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       JAVA_HOME: /usr/lib/jvm/temurin-17-jdk-amd64
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.22.3
       - name: Install native prerequisites
         run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           sudo apt-get update
-          sudo apt-get install -y protobuf-compiler
+          sudo apt-get install -y protobuf-compiler libdbus-1-dev
           rustup target add aarch64-linux-android x86_64-linux-android
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
       - run: npm ci
       - run: npm run check
       - name: Build bundled Android APK
@@ -41,4 +43,59 @@ jobs:
           name: QuickLAN-android-debug
           path: artifacts/android/
           if-no-files-found: error
-      # This compiles/packages both ABIs. It is not physical-device VPN evidence.
+
+  emulator:
+    name: Android VPN to Linux over an Internet invitation
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: QuickLAN-android-debug
+          path: apk
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - name: Build the Linux peer with its test-only control pipe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libdbus-1-dev
+          python3 scripts/prepare-engine.py
+          cargo build --manifest-path engine/Cargo.toml --features lab --locked --bin quicklan-engine
+          npm ci
+          npx playwright install android
+      - name: Boot disposable Android 15 emulator
+        shell: bash
+        run: |
+          set -eu
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk/sdkmanager" emulator platform-tools "$image"
+          echo no | "$sdk/avdmanager" create avd --name QuickLANSmoke --package "$image" --device pixel_6
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -avd QuickLANSmoke -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048 > "$RUNNER_TEMP/quicklan-emulator.log" 2>&1 &
+          export ANDROID_SERIAL=emulator-5554
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
+          adb shell input keyevent 82
+          adb install -g apk/QuickLAN-*-android-debug.apk
+          adb shell am start -W -n io.quicklan.android/.MainActivity
+      - name: Join through the APK and verify encrypted application traffic
+        shell: bash
+        run: |
+          set -eo pipefail
+          timeout 360 node scripts/android-vpn-smoke.mjs engine/target/debug/quicklan-engine | tee "$RUNNER_TEMP/quicklan-android-results.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-linux-vpn-evidence
+          path: ${{ runner.temp }}/quicklan-android-results.txt
+          if-no-files-found: error

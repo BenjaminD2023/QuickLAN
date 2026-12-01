@@ -1,6 +1,6 @@
 [package]
 name = "quicklan-android"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.96"
 license = "GPL-3.0-only"
@@ -13,13 +13,18 @@ name = "quicklan_android"
 crate-type = ["cdylib"]
 
 [dependencies]
+iroh = { version = "=1.5.0", default-features = false, features = ["tls-ring"] }
 easytier = { path = "../../.cache/quicklan-easytier/easytier", default-features = false, features = ["tun", "aes-gcm", "quicklan"] }
 quicklan-core = { path = "../../crates/quicklan-core" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.145"
-zeroize = "=1.8.2"
+zeroize = "=1.9.2"
 jni = { version = "=0.21.1", default-features = false }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni-verifier = { package = "jni", version = "=0.22.4", default-features = false }
+rustls-platform-verifier = "=0.7.1"
 
 [profile.release]
 strip = true

@@ -209,6 +209,16 @@ try:
     for i in range(2):
         wait(lambda: exchange(i))
     checks.append('Bidirectional TCP and UDP exact payload echo through OS virtual IPs')
+    rtt = []
+    for i in range(2):
+        measured = ns(i, ['/usr/bin/python3', str(ROOT/'scripts/service-probe.py'), 'latency',
+                          '--address', addresses[1-i]], check=False, timeout=30)
+        assert measured.returncode == 0, (
+            f'No successful application RTT measurement from peer {i}: '
+            f'{measured.stdout.strip()} {measured.stderr.strip()}')
+        assert converged(), 'Peer path changed while measuring RTT'
+        rtt.append({'from_peer': i, 'to_peer': 1-i, 'path': expected_path,
+                    **json.loads(measured.stdout)})
     remote.close_controller()
     wait(lambda: '10.73.42.0/24' not in ns(1, ['ip', '-4', 'route']).stdout)
     assert not exchange(0), 'Payload survived remote adapter removal'
@@ -286,6 +296,7 @@ assert pathlib.Path('/etc/resolv.conf').read_bytes() == before_dns
 checks.append('No default/public underlay route; all owned resources removed; host routes and DNS unchanged')
 report = {'engine_sha256': hashlib.sha256(pathlib.Path(engine).read_bytes()).hexdigest(),
           'transport': a.transport, 'relay_policy_lab': bool(a.relay_lab), 'checks_passed': checks,
+          'application_udp_rtt': rtt,
           'limitations': ['Linux isolated stacks, not physical Windows-to-Mac or internet NAT evidence',
                           'Lab-only framed stdio; production authenticated IPC is tested separately']}
 (ROOT/f'docs/evidence/engine-integration-{a.transport}{"-relay" if a.relay_lab else ""}.json').write_text(json.dumps(report, indent=2)+'\n')

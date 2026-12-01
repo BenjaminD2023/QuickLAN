@@ -3,13 +3,16 @@
 import argparse
 import contextlib
 import ipaddress
+import json
+import math
 import secrets
 import socket
+import statistics
 import threading
 import time
 
 p = argparse.ArgumentParser()
-p.add_argument('mode', choices=['server', 'client'])
+p.add_argument('mode', choices=['server', 'client', 'latency'])
 p.add_argument('--address', required=True, help='Actual assigned IPv4 address of the server')
 p.add_argument('--port', type=int, default=39191)
 p.add_argument('--seconds', type=int, default=60, help='Bounded server lifetime, at most 300 seconds')
@@ -21,7 +24,44 @@ allowed = allowed or (a.loopback_lab and ip.is_loopback)
 if ip.version != 4 or not allowed or not 1024 <= a.port <= 65535 or not 1 <= a.seconds <= 300:
     p.error('Use an explicit RFC1918 IPv4 address, unprivileged port and bounded duration')
 endpoint = (str(ip), a.port)
-if a.mode == 'client':
+if a.mode == 'latency':
+    count = 40
+    timeout_s = 0.5
+    samples = []
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.connect(endpoint)
+        for _ in range(count):
+            # An independent token prevents a late echo from being timed as
+            # a successful reply to a subsequent sample.
+            token = secrets.token_bytes(64)
+            start = time.monotonic_ns()
+            deadline = start + int(timeout_s * 1_000_000_000)
+            sock.send(token)
+            while True:
+                remaining = deadline - time.monotonic_ns()
+                if remaining <= 0:
+                    break
+                sock.settimeout(remaining / 1_000_000_000)
+                try:
+                    reply = sock.recv(1024)
+                except (socket.timeout, ConnectionRefusedError):
+                    break
+                end = time.monotonic_ns()
+                if reply == token and end <= deadline:
+                    samples.append((end - start) / 1_000_000)
+                    break
+            time.sleep(0.025)
+    print(json.dumps({
+        'sent': count, 'received': len(samples),
+        'sample_timeout_ms': int(timeout_s * 1000),
+        'loss_percent': round(100 * (count - len(samples)) / count, 2),
+        'median_ms': round(statistics.median(samples), 3) if samples else None,
+        'p95_ms': round(sorted(samples)[math.ceil(len(samples) * .95) - 1], 3) if samples else None,
+        'within_50_ms_percent': 100 * sum(ms <= 50 for ms in samples) / count,
+        'within_100_ms_percent': 100 * sum(ms <= 100 for ms in samples) / count,
+    }))
+    raise SystemExit(0 if samples else 1)
+elif a.mode == 'client':
     payload = secrets.token_bytes(64)
     for kind, name in [(socket.SOCK_STREAM, 'TCP'), (socket.SOCK_DGRAM, 'UDP')]:
         with socket.socket(socket.AF_INET, kind) as s:

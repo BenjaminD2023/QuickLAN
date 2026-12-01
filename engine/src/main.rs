@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-const ENGINE_VERSION: &str = "quicklan-engine-0.2.0-easytier-2.6.4";
+const ENGINE_VERSION: &str = "quicklan-engine-0.3.0-easytier-2.6.4";
 
 async fn serve(reader: impl Read + Send + 'static, mut writer: impl Write) {
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
@@ -43,6 +43,7 @@ async fn serve(reader: impl Read + Send + 'static, mut writer: impl Write) {
         session_id,
         network,
         credential,
+        host_key,
         nickname,
         ..
     }) = tokio::time::timeout(Duration::from_secs(15), rx.recv())
@@ -53,7 +54,7 @@ async fn serve(reader: impl Read + Send + 'static, mut writer: impl Write) {
         return;
     };
     let start = tokio::select! {
-        started = network::NetworkSession::start(&network, &credential, &nickname, &session_id) => started,
+        started = network::NetworkSession::start(&network, &credential, &nickname, &session_id, host_key.as_ref()) => started,
         _ = rx.recv() => {
             // Cancellation/EOF while the driver is starting must not leave a
             // networking task behind after the controlling desktop has closed.

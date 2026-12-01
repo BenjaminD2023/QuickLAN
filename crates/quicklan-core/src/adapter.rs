@@ -183,6 +183,7 @@ pub fn candidate_config(
             network
                 .bootstrap
                 .iter()
+                .filter(|node| !node.endpoint.starts_with("iroh://"))
                 .map(|node| {
                     let mut peer = toml::map::Map::new();
                     peer.insert("uri".into(), Value::String(node.endpoint.clone()));
@@ -206,7 +207,10 @@ pub fn candidate_config(
         ("enable_exit_node", false),
         ("proxy_forward_by_system", false),
         ("enable_udp_broadcast_relay", false),
-        ("private_mode", network.policy == Policy::Manual),
+        (
+            "private_mode",
+            network.policy == Policy::Manual || network.internet_id().is_some(),
+        ),
         (
             "disable_tcp_hole_punching",
             network.policy == Policy::Manual,

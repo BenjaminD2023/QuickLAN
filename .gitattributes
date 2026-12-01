@@ -2,3 +2,6 @@
 upstream/*.patch text eol=lf -whitespace
 # Preserve the supplied driver's license bytes and recognize its CRLF endings.
 licenses/Wintun-Binary-LICENSE.txt whitespace=cr-at-eol
+# Generated notices preserve the original third-party license text.
+licenses/*DEPENDENCY_LICENSES.txt -whitespace
+licenses/supplemental/*-LICENSE* -whitespace

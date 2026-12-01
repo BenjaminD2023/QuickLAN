@@ -1,6 +1,25 @@
 # Test matrix
 
-## Current 0.2.2 Android and route-coexistence preview
+## 0.3 Internet transport
+
+The first transport measurements below used two EasyTier instances on the same
+Apple Silicon Mac, an unoptimized native test build, 25 sequenced application
+echoes after one warm-up, and a 1.5-second deadline per echo. The Internet rows
+used the public n0 infrastructure. The virtual IPv4 packets went through the
+engine's encrypted peer transport. The harness used no OS virtual interface.
+These are observations for one machine and route, with a busy local build running.
+
+| Topology | Replies in time | Median | 95th percentile | Selected path |
+|---|---:|---:|---:|---|
+| Loopback UDP with public services disabled | 25/25 | 14.45 ms | 46.27 ms | Direct on all 25 |
+| Automatic public discovery and relay fallback | 24/25 | 20.76 ms | 1092.90 ms | Started on relay and upgraded to direct. 11 relay samples and 14 direct |
+| Public relay forced on both ends | 23/25 | 1096.35 ms | 1379.91 ms | Relayed on all 25 |
+
+Medians and percentiles cover replies received before the deadline. Both public
+runs failed the test's zero-loss criterion. Two peers sharing one physical
+machine cannot establish WAN latency between different homes or mobile networks.
+
+## 0.2.2 Android and route-coexistence preview
 
 Local Android 15 API 35 ARM64 emulator pair (`emulator-5554` / `emulator-5556`)
 plus packed [PR #1](https://github.com/BenjaminD2023/QuickLAN/pull/1) route/setup
@@ -24,7 +43,7 @@ is unchanged from 0.2.1.
 
 Machine-readable local smoke: `artifacts/android/smoke-results.json`.
 
-## Current 0.2.1 firewall release
+## 0.2.1 firewall release
 
 [Native run 34082162974](https://github.com/BenjaminD2023/QuickLAN/actions/runs/34082162974)
 passes all four jobs at `eaf7c02aa825d9d9ccf507af7ff73a05bc2907c5`.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 — Internet hosting and Linux desktop preview
+
+- Create an Internet network and join by invitation on Windows, macOS, Linux and Android. The host can be reached by public identity, with direct UDP path upgrades and encrypted relay fallback.
+- Repair a saved network with no reachable endpoint and share a new invitation. Local-only and custom endpoint modes remain available.
+- Add an Ubuntu x64 desktop package with Secret Service storage and a polkit prompt for the network helper.
+- Display measured latency and test round-trip time and packet loss across direct and relayed paths.
+
 ## 0.2.2 — Android preview and VPN route coexistence
 
 - Shipped a real Android app: in-process JNI engine, VpnService tun0, EncryptedSharedPreferences, no separate elevated helper.

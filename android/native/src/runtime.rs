@@ -99,13 +99,13 @@ fn run(
 ) -> Result<()> {
     // EasyTier's Instance::drop spawns cleanup tasks, including after block_on.
     let _entered = tokio.enter();
-    let HelperRequest::Start { session_id, network, credential, nickname, .. } = request else {
+    let HelperRequest::Start { session_id, network, credential, host_key, nickname, .. } = request else {
         return Err(Error::Unauthorized);
     };
     if stop.load(Ordering::SeqCst) { return Ok(()); }
     publish(events, RuntimeEvent::Joining);
     let started = tokio.block_on(NetworkSession::start_mobile(
-        &network, &credential, &nickname, &session_id, Arc::new(platform), stop,
+        &network, &credential, &nickname, &session_id, host_key.as_ref(), Arc::new(platform), stop,
     ));
     drop(credential);
     let mut session = match started {
